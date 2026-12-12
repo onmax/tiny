@@ -176,6 +176,36 @@ describe("tinyswap", () => {
     expect(output).toContain("Nothing to migrate.");
   });
 
+  it.each([{ AI_AGENT: "codex" }, { CI: "true" }])(
+    "requires explicit consent on a terminal with %j",
+    (env) => {
+      const root = app();
+      const tty = "for (const s of [process.stdin, process.stdout, process.stderr]) s.isTTY = true";
+      const result = spawnSync(process.execPath, ["--import", `data:text/javascript,${tty}`, cli], {
+        cwd: root,
+        encoding: "utf8",
+        env: { PATH: process.env.PATH, ...env, NO_COLOR: "1" },
+        timeout: 5000,
+      });
+      expect(result.status).toBe(1);
+      expect(result.stdout + result.stderr).toContain("No terminal to ask in.");
+      expect(read(root, "src/config.ts")).toContain("js-yaml");
+    },
+  );
+
+  it("allows a human terminal to redirect stderr", () => {
+    const root = project({ "package.json": { name: "app" } }, { git: true });
+    const tty = "process.stdin.isTTY = process.stdout.isTTY = true";
+    const result = spawnSync(process.execPath, ["--import", `data:text/javascript,${tty}`, cli], {
+      cwd: root,
+      encoding: "utf8",
+      env: { PATH: process.env.PATH, NO_COLOR: "1" },
+      timeout: 5000,
+    });
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain("Nothing to migrate.");
+  });
+
   it("asks for --yes or --dry-run without a terminal", () => {
     const { status, output } = run(app());
     expect(status).toBe(1);
