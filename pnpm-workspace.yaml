@@ -12,6 +12,7 @@ allowBuilds:
 
 # The Nuxt 5 nightly, which the website uses, came out within a day of the move to it.
 minimumReleaseAgeExclude:
+  - readerly@0.2.1
   - "@nuxt/kit-nightly@5.0.0-2611010234-c709ec8"
   - "@nuxt/nitro-server-nightly@5.0.0-2611010234-c709ec8"
   - "@nuxt/schema-nightly@5.0.0-2611010234-c709ec8"
