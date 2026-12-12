@@ -176,7 +176,7 @@ describe("tinyswap", () => {
     expect(output).toContain("Nothing to migrate.");
   });
 
-  it.each([{ AI_AGENT: "codex" }, { CI: "true" }])(
+  it.each([{ AI_AGENT: "codex" }, { CI: "true" }, { AGENT: "goose", GOOSE_TERMINAL: "1" }])(
     "requires explicit consent on a terminal with %j",
     (env) => {
       const root = app();
@@ -193,18 +193,21 @@ describe("tinyswap", () => {
     },
   );
 
-  it("allows a human terminal to redirect stderr", () => {
-    const root = project({ "package.json": { name: "app" } }, { git: true });
-    const tty = "process.stdin.isTTY = process.stdout.isTTY = true";
-    const result = spawnSync(process.execPath, ["--import", `data:text/javascript,${tty}`, cli], {
-      cwd: root,
-      encoding: "utf8",
-      env: { PATH: process.env.PATH, NO_COLOR: "1" },
-      timeout: 5000,
-    });
-    expect(result.status).toBe(0);
-    expect(result.stdout).toContain("Nothing to migrate.");
-  });
+  it.each([{}, { T3CODE_THREAD_ID: "thread" }])(
+    "allows a human terminal to redirect stderr with %j",
+    (env) => {
+      const root = project({ "package.json": { name: "app" } }, { git: true });
+      const tty = "process.stdin.isTTY = process.stdout.isTTY = true";
+      const result = spawnSync(process.execPath, ["--import", `data:text/javascript,${tty}`, cli], {
+        cwd: root,
+        encoding: "utf8",
+        env: { PATH: process.env.PATH, ...env, NO_COLOR: "1" },
+        timeout: 5000,
+      });
+      expect(result.status).toBe(0);
+      expect(result.stdout).toContain("Nothing to migrate.");
+    },
+  );
 
   it("asks for --yes or --dry-run without a terminal", () => {
     const { status, output } = run(app());

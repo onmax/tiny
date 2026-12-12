@@ -72,10 +72,13 @@ if (!existsSync(resolve(root, "package.json"))) fail(`${root} has no package.jso
 for (const name of only ?? [])
   if (!byName.has(name))
     fail(`--only: tinyswap doesn't migrate ${name}. It knows ${[...byName.keys()].join(", ")}.`);
-if (!yes && !dryRun && !canPrompt(detect({ stderr: process.stdout })))
-  fail(
-    "No terminal to ask in. Pass --yes to migrate everything found, or --dry-run to see the changes.",
-  );
+if (!yes && !dryRun) {
+  const isGooseShell = process.env.AGENT === "goose" && process.env.GOOSE_TERMINAL === "1";
+  if (isGooseShell || !canPrompt(detect({ stderr: process.stdout })))
+    fail(
+      "No terminal to ask in. Pass --yes to migrate everything found, or --dry-run to see the changes.",
+    );
+}
 
 // Checked before any question, so nobody answers them only to be refused.
 const changes = gitChanges(root);
