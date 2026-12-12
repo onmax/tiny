@@ -6,6 +6,8 @@ import { parseArgs } from "node:util";
 import * as p from "@clack/prompts";
 import { createTwoFilesPatch } from "diff";
 import pc from "picocolors";
+import { detect } from "readerly/detect";
+import { canPrompt } from "readerly/prompt";
 import { gitChanges, packageManager, scan, type Found } from "./detect.ts";
 import { byName, type Tiny } from "./libraries.ts";
 import { apply, plan, type Plan } from "./migrate.ts";
@@ -70,7 +72,7 @@ if (!existsSync(resolve(root, "package.json"))) fail(`${root} has no package.jso
 for (const name of only ?? [])
   if (!byName.has(name))
     fail(`--only: tinyswap doesn't migrate ${name}. It knows ${[...byName.keys()].join(", ")}.`);
-if (!yes && !dryRun && !process.stdin.isTTY)
+if (!yes && !dryRun && !canPrompt(detect({ stderr: process.stdout })))
   fail(
     "No terminal to ask in. Pass --yes to migrate everything found, or --dry-run to see the changes.",
   );
