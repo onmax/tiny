@@ -15,7 +15,7 @@
 
 Smaller, faster, dependency-free parsers and linkifiers you can drop in for the libraries you already use. Change one import and keep your code.
 
-[Packages](#packages) · [Switching](#switching) · [Size and speed](#size-and-speed) · [Docs](https://tiny.onmax.me)
+[Packages](#packages) · [Switching](#switching) · [Docs](https://tiny.onmax.me)
 
 ## Packages
 
