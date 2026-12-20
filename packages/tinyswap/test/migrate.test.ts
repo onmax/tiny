@@ -341,6 +341,31 @@ const { match } = require("linkify-it");
     expect(result.manifests).toEqual([]);
   });
 
+  it("keeps a workspace alias when the parent has the original installed", () => {
+    const root = project({
+      "package.json": { private: true },
+      ...installed("js-yaml", "4.1.0"),
+      ...installed("yaml", "2.0.0"),
+      ...installed("ini", "3.0.0"),
+      ...installed("json5", "2.0.0"),
+      "child/package.json": {
+        devDependencies: {
+          "js-yaml": "npm:3d-force-graph",
+          yaml: "npm:x",
+          ini: "npm:4",
+          json5: "npm:~1",
+        },
+      },
+      "child/main.js": 'import "js-yaml"; import "yaml"; import "ini"; import "json5";',
+      "package-lock.json": {
+        packages: { "child/node_modules/js-yaml": { name: "3d-force-graph", version: "1.0.0" } },
+      },
+    });
+    const result = migrate(root, ["js-yaml", "yaml", "ini", "json5"]);
+    expect(result.edits).toEqual([]);
+    expect(result.manifests).toEqual([]);
+  });
+
   it("does not reactivate an overridden dependency when migrating the optional one", () => {
     const root = project({
       "package.json": { dependencies: { ini: "^1" }, optionalDependencies: { ini: "^3" } },
@@ -353,8 +378,8 @@ const { match } = require("linkify-it");
     });
   });
 
-  it("uses the locked version for compound Yarn npm ranges", () => {
-    for (const range of ["4.1.0 || 4.1.1", "4.1.0||4.1.1", "4.1.0 - 4.1.2"]) {
+  it("uses the locked version for Yarn npm ranges", () => {
+    for (const range of ["~4.1.0", "4.1.0 || 4.1.1", "4.1.0||4.1.1", "4.1.0 - 4.1.2"]) {
       const root = project({
         "package.json": { dependencies: { "js-yaml": `npm:${range}` } },
         "yarn.lock": `"js-yaml@npm:${range}":\n  version: 4.1.0\n`,

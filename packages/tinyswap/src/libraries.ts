@@ -224,16 +224,15 @@ export function npmAlias(
   if (!range.startsWith("npm:")) return;
   const spec = range.slice(4);
   const at = spec.lastIndexOf("@");
-  // A bare npm:x can name a package or a Yarn range. Use the resolved name to tell.
+  const version = spec.replace(/^~/, "");
   let alias = spec;
   if (at > 0) alias = spec.slice(0, at);
-  else if (installedName && /^(?:v?\d|[~^<>=*]|[xX](?:\.|$))/.test(spec)) alias = installedName;
-  else if (/^[~^<>=*]/.test(spec)) return;
-  else if (
-    yarn &&
-    (/\s|\|\|/.test(spec) || partsOf(spec) || /^v?\d+\.\d+\.\d+-[\w.-]+(?:\+[\w.-]+)?$/.test(spec))
-  )
-    return;
+  else if (/[\s|^<>=*]/.test(spec)) return;
+  else if (partsOf(version) || /^v?\d+\.\d+\.\d+-[\w.-]+(?:\+[\w.-]+)?$/.test(version)) {
+    // npm:4 can name a package or a Yarn range.
+    if (installedName) alias = installedName;
+    else if (yarn) return;
+  }
   if (alias === name || (name === "@std/yaml" && alias === "@jsr/std__yaml")) return;
   return alias;
 }
