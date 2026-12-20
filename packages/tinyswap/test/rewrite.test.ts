@@ -185,6 +185,36 @@ describe("names", () => {
 });
 
 describe("components", () => {
+  it.each(["a.vue", "a.svelte", "a.astro"])("leaves commented scripts alone in %s", (file) => {
+    const example = `<!--\n<script>import "js-yaml";</script>\n-->\n`;
+    const script = `<script>const marker = "<!--"; import "js-yaml";</script>`;
+    expect(migrate(example + script, file)).toBe(
+      example + script.replace('"js-yaml"', '"tinyaml/js-yaml"'),
+    );
+  });
+
+  it.each([
+    `<template>{{ "<!--" }}</template>`,
+    `<template><div title="<!--">example</div></template>`,
+    `<style>p::before { content: "<!--"; }</style>`,
+  ])("reads a live script after %s", (markup) => {
+    const code = `${markup}\n<script setup>const close = "-->"; import "js-yaml";</script>\n<!-- end -->`;
+    expect(migrate(code, "a.vue")).toBe(code.replace('"js-yaml"', '"tinyaml/js-yaml"'));
+  });
+
+  it("does not match braces across a script tag", () => {
+    const code = `<template>{</template><script>const close = "}"; import "js-yaml";</script>`;
+    expect(migrate(code, "a.vue")).toBe(code.replace('"js-yaml"', '"tinyaml/js-yaml"'));
+  });
+
+  it("reads a live script after a comment containing invalid JavaScript", () => {
+    const found = findSpecifiers(
+      `<!-- <script>const = ;</script> -->\n<script>import "js-yaml";</script>`,
+      "a.vue",
+    );
+    expect(found).toMatchObject({ specifiers: [{ value: "js-yaml", line: 2 }] });
+  });
+
   it("rewrites the <script> blocks of a .vue file", () => {
     const code = `<script setup lang="ts">\nimport yaml from "js-yaml";\nconst x: number = 1;\n</script>\n\n<template>\n  <p>import "js-yaml"</p>\n</template>\n<script>\nexport default { a: require('js-yaml') };\n</script>\n`;
     expect(migrate(code, "a.vue")).toBe(
