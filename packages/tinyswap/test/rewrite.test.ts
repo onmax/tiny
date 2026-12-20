@@ -193,6 +193,15 @@ describe("components", () => {
     );
   });
 
+  it.each([
+    `<template>{{ "<!--" }}</template>`,
+    `<template><div title="<!--">example</div></template>`,
+    `<style>p::before { content: "<!--"; }</style>`,
+  ])("reads a live script after %s", (markup) => {
+    const code = `${markup}\n<script setup>import "js-yaml";</script>\n<!-- end -->`;
+    expect(migrate(code, "a.vue")).toBe(code.replace('"js-yaml"', '"tinyaml/js-yaml"'));
+  });
+
   it("reads a live script after a comment containing invalid JavaScript", () => {
     const found = findSpecifiers(
       `<!-- <script>const = ;</script> -->\n<script>import "js-yaml";</script>`,
