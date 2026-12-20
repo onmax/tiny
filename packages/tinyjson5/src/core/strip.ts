@@ -14,8 +14,10 @@ export function strip(
 ): string {
   const outerMode = setMode(mode);
   try {
-    const blank = (source: string, start: number, end?: number) =>
-      whitespace ? source.slice(start, end).replace(strip5 ? /[^ \t\r\n]/g : /\S/g, " ") : "";
+    const blank = (start: number, end?: number) =>
+      whitespace ? text.slice(start, end).replace(strip5 ? /[^ \t\r\n]/g : /\S/g, " ") : "";
+    // A trailing comma can only change the text since the previous one.
+    let prefix = "";
     let result = "";
     let offset = 0;
     // Where a comma waiting to be called trailing is in `result`, or -1.
@@ -28,16 +30,16 @@ export function strip(
           // A line comment ends before the next "\n", which stays.
           const end = text.indexOf("\n", i + 2);
           result += text.slice(offset, i);
-          if (end < 0) return result + blank(text, i);
-          result += blank(text, i, end);
+          if (end < 0) return prefix + result + blank(i);
+          result += blank(i, end);
           offset = i = end;
           continue;
         }
         if (d === 42 /* * */) {
           const end = text.indexOf("*/", i + 2);
           result += text.slice(offset, i);
-          if (end < 0) return result + (strip5 ? text.slice(i) : blank(text, i));
-          result += blank(text, i, end + 2);
+          if (end < 0) return prefix + result + (strip5 ? text.slice(i) : blank(i));
+          result += blank(i, end + 2);
           offset = end + 2;
           i = end + 1;
           continue;
@@ -48,8 +50,8 @@ export function strip(
           if (c === 125 /* } */ || c === 93 /* ] */) {
             result += text.slice(offset, i);
             offset = i;
-            result =
-              result.slice(0, comma) + blank(result, comma, comma + 1) + result.slice(comma + 1);
+            prefix += result.slice(0, comma) + (whitespace ? " " : "");
+            result = result.slice(comma + 1);
             comma = -1;
           } else if (c !== 32 && c !== 9 && c !== 13 && c !== 10) comma = -1;
         } else if (c === 44 /* , */) comma = result.length + i - offset;
@@ -63,7 +65,7 @@ export function strip(
         i = end;
       }
     }
-    return result + text.slice(offset);
+    return prefix + result + text.slice(offset);
   } finally {
     if (outerMode) setMode(outerMode);
   }
