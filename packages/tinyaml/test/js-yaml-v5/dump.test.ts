@@ -59,6 +59,12 @@ describe("dump", () => {
     expect(dump(array(), { flowLevel: 0 })).toBe("[first]\n");
   });
 
+  it("indents only nonempty lines in a literal block", () => {
+    expect(dump({ code: "\n\nfirst\n\n  indented\n\n" }, { indent: 4 })).toBe(
+      "code: |+\n\n\n    first\n\n      indented\n\n...\n",
+    );
+  });
+
   it("folds long strings at 80 columns", () => {
     expect(dump({ text: "word ".repeat(30).trim() })).toBe(
       `text: >-\n  ${"word ".repeat(15).trim()}\n  ${"word ".repeat(15).trim()}\n`,
