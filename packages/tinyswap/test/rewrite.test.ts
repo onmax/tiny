@@ -135,6 +135,24 @@ describe("rewriting", () => {
     });
   });
 
+  it("counts JavaScript line breaks once in both imports and diagnostics", () => {
+    const prefix = "// one\r// two\r\n// three\u2028// four\u2029";
+    expect(findSpecifiers(prefix + 'import "yaml";', "a.js")).toMatchObject({
+      specifiers: [{ line: 5 }],
+    });
+    expect(findSpecifiers(prefix + "const = 1;", "a.js")).toEqual({
+      error: expect.stringMatching(/ at line 5$/),
+    });
+  });
+
+  it("reports syntax errors relative to the whole component", () => {
+    const code = "<template>🌵</template>\n<script>\nconst = 1;\n</script>";
+    expect(findSpecifiers(code, "a.vue")).toEqual({ error: expect.stringMatching(/ at line 3$/) });
+    expect(findSpecifiers("---\r\nconst = 1;\r\n---", "a.astro")).toEqual({
+      error: expect.stringMatching(/ at line 2$/),
+    });
+  });
+
   it("gives line numbers and the parser's error", () => {
     expect(findSpecifiers(`\n\nimport y from "js-yaml";`, "a.mjs")).toEqual({
       specifiers: [

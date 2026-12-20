@@ -47,7 +47,7 @@ export function findSpecifiers(
   const blocks = scriptBlocks(code, file);
   if ("error" in blocks) return blocks;
   for (const block of blocks) {
-    const found = parseBlock(block.code, file, block.offset, block.lang);
+    const found = parseBlock(block.code, file, block.offset, block.lang, code);
     if ("error" in found) return found;
     specifiers.push(...found.specifiers);
     markup += code.slice(last, block.offset);
@@ -175,6 +175,7 @@ function parseBlock(
   file: string,
   offset: number,
   lang: Lang,
+  source = code,
 ): { specifiers: Specifier[] } | { error: string } {
   const sourceType = file.endsWith(".cjs") || file.endsWith(".cts") ? "commonjs" : "unambiguous";
   const options = { lang, sourceType, preserveParens: false } as const;
@@ -185,7 +186,7 @@ function parseBlock(
   const [error] = result.errors;
   if (error) {
     const at = error.labels[0]?.start;
-    const where = at === undefined ? "" : ` at line ${lineOf(code, at)}`;
+    const where = at === undefined ? "" : ` at line ${lineOf(source, offset + at)}`;
     return { error: `${error.message}${where}` };
   }
   const found = new Map<number, Specifier>();
@@ -334,6 +335,7 @@ function inSourceOrder(specifiers: Specifier[]) {
 
 // A destructuring pattern can mention another module before its initializer.
 function setLines(code: string, specifiers: Specifier[]) {
+  code = normalizeBreaks(code);
   let line = 1;
   let next = code.indexOf("\n");
   for (const specifier of inSourceOrder(specifiers)) {
@@ -346,7 +348,13 @@ function setLines(code: string, specifiers: Specifier[]) {
 }
 
 function lineOf(code: string, offset: number) {
+  code = normalizeBreaks(code);
   let line = 1;
   for (let i = code.indexOf("\n"); i !== -1 && i < offset; i = code.indexOf("\n", i + 1)) line++;
   return line;
+}
+
+// Keep offsets intact. The LF in CRLF already counts that break.
+function normalizeBreaks(code: string) {
+  return code.replace(/\r(?!\n)|[\u2028\u2029]/g, "\n");
 }
