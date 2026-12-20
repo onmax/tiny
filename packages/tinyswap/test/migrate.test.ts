@@ -353,6 +353,19 @@ const { match } = require("linkify-it");
     });
   });
 
+  it("uses the locked version for compound Yarn npm ranges", () => {
+    for (const range of ["4.1.0 || 4.1.1", "4.1.0||4.1.1", "4.1.0 - 4.1.2"]) {
+      const root = project({
+        "package.json": { dependencies: { "js-yaml": `npm:${range}` } },
+        "yarn.lock": `"js-yaml@npm:${range}":\n  version: 4.1.0\n`,
+        "main.js": 'import "js-yaml";',
+      });
+      const result = migrate(root, ["js-yaml"]);
+      expect(read(root, "main.js")).toBe('import "tinyaml/js-yaml";');
+      expect(result.manifests).toHaveLength(1);
+    }
+  });
+
   it("uses the installed version for a Yarn npm prerelease", () => {
     const root = project({
       "package.json": { dependencies: { "js-yaml": "npm:5.0.0-beta.1" } },

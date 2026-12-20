@@ -229,7 +229,11 @@ export function npmAlias(
   if (at > 0) alias = spec.slice(0, at);
   else if (installedName && /^(?:v?\d|[~^<>=*]|[xX](?:\.|$))/.test(spec)) alias = installedName;
   else if (/^[~^<>=*]/.test(spec)) return;
-  else if (yarn && (partsOf(spec) || /^v?\d+\.\d+\.\d+-[\w.-]+(?:\+[\w.-]+)?$/.test(spec))) return;
+  else if (
+    yarn &&
+    (/\s|\|\|/.test(spec) || partsOf(spec) || /^v?\d+\.\d+\.\d+-[\w.-]+(?:\+[\w.-]+)?$/.test(spec))
+  )
+    return;
   if (alias === name || (name === "@std/yaml" && alias === "@jsr/std__yaml")) return;
   return alias;
 }
