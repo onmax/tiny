@@ -36,7 +36,11 @@ export function findSpecifiers(
   code: string,
   file: string,
 ): { specifiers: Specifier[]; markup?: string } | { error: string } {
-  if (!COMPONENT.test(file)) return parseBlock(code, file, 0, langOf(file));
+  if (!COMPONENT.test(file)) {
+    const found = parseBlock(code, file, 0, langOf(file));
+    if ("specifiers" in found) setLines(code, found.specifiers);
+    return found;
+  }
   const specifiers: Specifier[] = [];
   let markup = "";
   let last = 0;
@@ -47,7 +51,7 @@ export function findSpecifiers(
     markup += code.slice(last, block.offset);
     last = block.offset + block.code.length;
   }
-  for (const specifier of specifiers) specifier.line = lineOf(code, specifier.start);
+  setLines(code, specifiers);
   return { specifiers, markup: markup + code.slice(last) };
 }
 
@@ -59,7 +63,7 @@ export function replaceSpecifiers(
 ): string {
   let out = "";
   let last = 0;
-  for (const specifier of [...specifiers].sort((a, b) => a.start - b.start)) {
+  for (const specifier of inSourceOrder(specifiers)) {
     const next = replace(specifier);
     if (next === undefined) continue;
     out += code.slice(last, specifier.start) + next;
@@ -134,7 +138,7 @@ function parseBlock(
         value: literal.value,
         start: offset + literal.start + 1,
         end: offset + literal.end - 1,
-        line: lineOf(code, literal.start),
+        line: 1,
         kind,
         names: [...names],
       });
@@ -253,6 +257,23 @@ function stringLiteral(node: unknown): { value: string; start: number; end: numb
     if (cooked !== null) return { value: cooked, start: start as number, end: end as number };
   }
   return undefined;
+}
+
+function inSourceOrder(specifiers: Specifier[]) {
+  return specifiers.toSorted((a, b) => a.start - b.start);
+}
+
+// A destructuring pattern can mention another module before its initializer.
+function setLines(code: string, specifiers: Specifier[]) {
+  let line = 1;
+  let next = code.indexOf("\n");
+  for (const specifier of inSourceOrder(specifiers)) {
+    while (next !== -1 && next < specifier.start) {
+      line++;
+      next = code.indexOf("\n", next + 1);
+    }
+    specifier.line = line;
+  }
 }
 
 function lineOf(code: string, offset: number) {

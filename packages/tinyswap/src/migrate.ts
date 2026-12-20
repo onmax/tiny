@@ -90,26 +90,16 @@ export function plan(project: Project, names: string[], ranges: Record<Tiny, str
       for (const found of picked) if (found.library.name === name) keep(found);
     }
     const decisions = new Map<Specifier, { target?: string; reason?: string }>();
+    const mocked = new Set<string>();
+    const staying = new Set<string>();
     for (const specifier of result.specifiers) {
       const match = libraryOf(specifier.value);
-      if (match && names.includes(match.library.name))
-        decisions.set(
-          specifier,
-          decide(specifier, match, ownerOf(declared, match.library.name, file)),
-        );
-    }
-    // A mock stands in for every import of its library in the file, so if
-    // one of them stays, the mock and the others stay with it.
-    const nameOf = (specifier: Specifier) => libraryOf(specifier.value)!.library.name;
-    const entries = [...decisions];
-    for (const [specifier, decision] of entries) {
-      const name = nameOf(specifier);
-      const same = entries.filter(([other]) => nameOf(other) === name);
-      const mocked = same.some(([other]) => other.kind === "mock");
-      if (decision.target && mocked && same.some(([, other]) => other.reason))
-        decisions.set(specifier, {
-          reason: `a mock of ${name} in this file stands in for an import of it that stays`,
-        });
+      if (!match || !names.includes(match.library.name)) continue;
+      const name = match.library.name;
+      const decision = decide(specifier, match, ownerOf(declared, name, file));
+      decisions.set(specifier, decision);
+      if (specifier.kind === "mock") mocked.add(name);
+      if (decision.reason) staying.add(name);
     }
     const changes: Change[] = [];
     const after = replaceSpecifiers(before, result.specifiers, (specifier) => {
@@ -118,8 +108,12 @@ export function plan(project: Project, names: string[], ranges: Record<Tiny, str
       const { value, line } = specifier;
       const library = libraryOf(value)!.library.name;
       const owner = ownerOf(declared, library, file);
-      if (decision.reason) {
-        skipped.push({ file, line, specifier: value, reason: decision.reason });
+      // If an import stays, its mock and the other imports it stands in for stay too.
+      if (decision.reason || (mocked.has(library) && staying.has(library))) {
+        const reason =
+          decision.reason ??
+          `a mock of ${library} in this file stands in for an import of it that stays`;
+        skipped.push({ file, line, specifier: value, reason });
         if (owner) blocked.add(`${owner.manifest}\0${library}`);
         return undefined;
       }

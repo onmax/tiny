@@ -121,6 +121,20 @@ describe("rewriting", () => {
     );
   });
 
+  it("counts source lines even when the initializer is visited before a computed key", () => {
+    const found = findSpecifiers(
+      'const {\n  [require("ini")]: value\n} = require("yaml");\nimport "js-yaml";',
+      "a.js",
+    );
+    expect(found).toEqual({
+      specifiers: [
+        expect.objectContaining({ value: "yaml", line: 3 }),
+        expect.objectContaining({ value: "ini", line: 2 }),
+        expect.objectContaining({ value: "js-yaml", line: 4 }),
+      ],
+    });
+  });
+
   it("gives line numbers and the parser's error", () => {
     expect(findSpecifiers(`\n\nimport y from "js-yaml";`, "a.mjs")).toEqual({
       specifiers: [
