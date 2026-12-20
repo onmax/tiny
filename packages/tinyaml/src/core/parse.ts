@@ -1230,9 +1230,11 @@ function parseAlias(props?: Props): unknown {
   if (!lenient && props) fail(E.ALIAS_PROPS);
   pos++;
   const name = readName();
-  if (!name && lenient) fail(E.ALIAS_EMPTY);
+  if (!name && (lenient || js5)) fail(E.ALIAS_EMPTY);
   if (yaml) engine.anchor?.(name, depth);
-  if (!anchors.has(name)) fail(E.ALIAS_UNKNOWN, name);
+  // js-yaml 5 resolves aliases when building values. Its syntax pass skips that check.
+  if (js5) engine.alias?.(name, anchors);
+  else if (!anchors.has(name)) fail(E.ALIAS_UNKNOWN, name);
   // js-yaml 4 checks for properties once it's read on past the alias.
   if (lenient && props) {
     skipLines();
@@ -1240,7 +1242,6 @@ function parseAlias(props?: Props): unknown {
   }
   plain = false;
   lastTag = "";
-  if (js5) engine.alias?.(name, anchors);
   return anchors.get(name);
 }
 

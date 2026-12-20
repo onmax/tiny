@@ -39,7 +39,7 @@ export interface LoadOptions {
 
 // Errors js-yaml 5 raises while building values, after the whole stream has
 // parsed. The parser raises these itself; the engine marks its own.
-const BUILD_ERRORS = [E.DUPLICATE_KEY, E.ALIAS_UNKNOWN, E.MERGE_SOURCE, E.MERGE_SIZE, E.MERGE_KEYS];
+const BUILD_ERRORS = [E.DUPLICATE_KEY, E.MERGE_SOURCE, E.MERGE_SIZE, E.MERGE_KEYS];
 // Placeholder names for keys that aren't strings; YAML can only spell them
 // with escapes.
 const PLACEHOLDER = "\0\uDBFF\uDFFF";
@@ -363,6 +363,7 @@ function engine(input: string, options: LoadOptions) {
       // A limit of undefined is none, and of null is 0.
       const max = options.maxAliases!;
       if (max !== -1 && ++aliasCount > max) rejectAt(`aliases exceeded maxAliases (${max})`, start);
+      if (!anchors.has(name)) rejectAt(`unidentified alias "${name}"`, start);
     },
     // js-yaml 5 merges any mapping, through its tag, and nothing else. The
     // parser rejects what isn't an object, and arrays.

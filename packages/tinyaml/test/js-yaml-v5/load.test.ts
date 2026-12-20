@@ -203,6 +203,19 @@ describe("load", () => {
     expect(Object.keys(new YAMLException("x"))).toEqual(Object.keys(new real.YAMLException("x")));
   });
 
+  it("reports alias errors at the name, after checking syntax and alias limits", () => {
+    for (const [input, maxAliases] of [
+      ["a: 1\r\nb: *missing", -1],
+      ["[*]", -1],
+      ["[&a 1, *a, *missing]", 1],
+      ["a: *missing\nb: [", -1],
+    ] as const) {
+      const ours = error(() => load(input, { maxAliases }));
+      const theirs = error(() => real.load(input, { maxAliases }));
+      expect(ours.message, input).toBe(theirs.message);
+    }
+  });
+
   it("reports a syntax error before a value error, as js-yaml 5 parses first", () => {
     expect(error(() => load("a: 1\nb: !!int x\nc: [")).reason).toBe(
       "unexpected end of the stream within a flow collection",
