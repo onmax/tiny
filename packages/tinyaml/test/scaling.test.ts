@@ -106,6 +106,8 @@ const SHAPES: [string, (n: number) => string, (string[] | Record<string, Read>)?
   ],
   ["comment lines", (n) => `${"# c\n".repeat(n)}a\n`],
   // yamljs reads the input again, quoted, after the `@` fails it.
+  ["spaces inside a plain key", (n) => `a${" ".repeat(n)}b: @c`, ["tinyaml/yamljs"], 1_000],
+  ["spaces inside a plain value", (n) => `a: @b${" ".repeat(n)}c`, ["tinyaml/yamljs"], 1_000],
   [
     "indented comments and blank lines",
     (n) => `a: @b\n${"  # c\n\n".repeat(n)}`,

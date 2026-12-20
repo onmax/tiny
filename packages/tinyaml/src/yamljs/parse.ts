@@ -220,11 +220,13 @@ function requote(text: string): string {
       if (!body || head!.includes("-") || !next || indentOf(next) <= head!.length) out.push(line);
       continue;
     }
-    const entry = /^("(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^ '"[{].*?) *:(?:\s+|$)/.exec(body);
+    // Only try the spaces before a colon at the start of each run.
+    const entry = /^("(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^ '"[{].*?)(?<! ) *:(?:\s+|$)/.exec(body);
     const key = entry && !entry[1]!.includes(" #") ? entry[1]! : undefined;
-    const [, anchor = "", value = ""] = /^(&\S+(?: +|$))?(.*?)\s*$/s.exec(
+    const [, anchor = "", raw = ""] = /^(&\S+(?: +|$))?(.*)/s.exec(
       key === undefined ? body : body.slice(entry![0].length),
     )!;
+    const value = raw.trimEnd();
     // Lines indented deeper than this belong to the value: past the `-` of
     // a sequence entry, or from the column of a line that's only a value.
     const indent = key === undefined ? (head!.trimEnd() || head!).length - 1 : head!.length;
