@@ -634,7 +634,6 @@ function walk(text: string, visitor: JSONVisitor, options: ParseOptions, light: 
 
 /** Removes comments, or with `replaceCh` replaces each of their characters but line breaks. */
 export function stripComments(text: string, replaceCh?: string): string {
-  if (!text.includes("//") && !text.includes("/*")) return text;
   // String.replace interprets $ patterns such as $& for each character.
   const literal = typeof replaceCh === "string" && !replaceCh.includes("$");
   const scanner = createScanner(text);
@@ -652,10 +651,8 @@ export function stripComments(text: string, replaceCh?: string): string {
         if (offset !== pos) parts.push(text.substring(offset, pos));
         if (replaceCh !== undefined) {
           const value = scanner.getTokenValue();
-          if (!literal) parts.push(value.replace(/[^\r\n]/g, replaceCh));
-          else if (/[\r\n]/.test(value))
-            parts.push(value.replace(/[^\r\n]+/g, (run) => replaceCh.repeat(run.length)));
-          else parts.push(replaceCh.repeat(value.length));
+          if (literal && !/[\r\n]/.test(value)) parts.push(replaceCh.repeat(value.length));
+          else parts.push(value.replace(/[^\r\n]/g, replaceCh));
         }
         offset = scanner.getPosition();
         break;
