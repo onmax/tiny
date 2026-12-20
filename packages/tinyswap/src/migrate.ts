@@ -198,7 +198,7 @@ function ownerOf(picked: Found[], name: string, file: string): Found | undefined
   for (const found of candidates) {
     const dir = dirname(found.manifest);
     if (dir !== "." && !file.startsWith(`${dir}/`)) continue;
-    if (!best || dir.length > dirname(best.manifest).length) best = found;
+    if (!best || found.manifest.length > best.manifest.length) best = found;
   }
   if (best) return best;
   return new Set(candidates.map((found) => found.target)).size === 1 ? candidates[0] : undefined;

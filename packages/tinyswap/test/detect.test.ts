@@ -80,6 +80,22 @@ describe("detection", () => {
     ]);
   });
 
+  it("distinguishes an npm alias without a version from a plain npm range", () => {
+    const root = project({
+      "package.json": {
+        dependencies: { ini: "npm:other", "js-yaml": "npm:4.1.0", yaml: "npm:^2" },
+      },
+      "package-lock.json": {
+        packages: { "node_modules/ini": { name: "other", version: "3.0.0" } },
+      },
+    });
+    expect(found(root)).toEqual([
+      expect.objectContaining({ name: "ini", reason: "ini is an alias for other" }),
+      expect.objectContaining({ name: "js-yaml", target: "tinyaml/js-yaml" }),
+      expect.objectContaining({ name: "yaml", target: "tinyaml/yaml" }),
+    ]);
+  });
+
   it("leaves an original that is also a peer dependency", () => {
     const root = project({
       "package.json": {

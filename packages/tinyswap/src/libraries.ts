@@ -214,6 +214,16 @@ export function parseVersion(text: string): Version | undefined {
   return { major: number(match[1]), minor: number(match[2]), patch: number(match[3]) };
 }
 
+/** The package behind an npm alias. Yarn also writes plain ranges as npm:1.2.3. */
+export function npmAlias(name: string, range: string): string | undefined {
+  const match = /^npm:((?:@[^/]+\/)?[\w.-]+)(@|$)/.exec(range);
+  if (!match) return;
+  const alias = match[1]!;
+  if (!match[2] && partsOf(alias)) return;
+  if (alias === name || (name === "@std/yaml" && alias === "@jsr/std__yaml")) return;
+  return alias;
+}
+
 /**
  * The drop-in for every version a range allows, or `null` if they'd get
  * different ones or the range is one this can't bound. "^4.1.0" allows 4.1.0

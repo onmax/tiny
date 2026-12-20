@@ -219,6 +219,25 @@ const { match } = require("linkify-it");
     ]);
   });
 
+  it("keeps npm aliases to other packages even when a parent uses the original", () => {
+    const root = project({
+      "package.json": { dependencies: { ini: "npm:ini@^3.0.0" } },
+      "main.js": 'import ini from "ini";',
+      "app/package.json": { dependencies: { ini: "npm:@example/config@^3.0.0" } },
+      "app/node_modules/ini/package.json": { name: "@example/config", version: "3.0.1" },
+      "app/main.js": 'import ini from "ini";',
+      "z/package.json": { dependencies: { ini: "npm:other@^3.0.0" } },
+      "z/main.js": 'import ini from "ini";',
+    });
+    const result = migrate(root, ["ini"]);
+    expect(result.manifests.map((edit) => edit.file)).toEqual(["package.json"]);
+    expect(result.edits.map((edit) => edit.file)).toEqual(["main.js"]);
+    expect(result.skipped.map((skip) => skip.reason)).toEqual([
+      "ini is an alias for @example/config, in app/package.json",
+      "ini is an alias for other, in z/package.json",
+    ]);
+  });
+
   it("leaves imports a nearer package.json has only as a peer dependency", () => {
     const root = project({
       "package.json": { private: true, devDependencies: { "js-yaml": "^4.1.0" } },
