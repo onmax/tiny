@@ -48,11 +48,10 @@ export function decode(str: string, opt: DecodeOptions = {}): Record<string, any
   const out: Section = section();
   let p: Section = out;
   const duplicates: Record<string, any> = {};
-  const lines = str.split(/[\r\n]+/g);
-  // Tested on the lines, since reading str again would convert a String
-  // object to a string a second time, where ini does it once.
-  const separators = lines.some((line) => /[\u2028\u2029]/.test(line));
-  for (const line of lines) {
+  // Check the whole string once. For a boxed String, let split convert it
+  // just once as ini does, and check individual values below.
+  const separators = typeof str !== "string" || /[\u2028\u2029]/.test(str);
+  for (const line of str.split(/[\r\n]+/g)) {
     const text = line.trimStart();
     const c = text.charCodeAt(0);
     // ini 1.x to 4.0 read a line of whitespace as the key "", set to true.

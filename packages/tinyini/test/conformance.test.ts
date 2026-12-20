@@ -1,13 +1,23 @@
 // Each entry must agree with the library it replaces on mutated inputs and
 // on random values.
 import { execFileSync } from "node:child_process";
-import { describe, expect, it } from "vite-plus/test";
-import { ENGINES } from "../scripts/shared.ts";
+import { describe, expect, it, vi } from "vite-plus/test";
+import { engine, ENGINES } from "../scripts/shared.ts";
 
 const run = (script: string, ...args: string[]) =>
   execFileSync(process.execPath, [script, ...args], { encoding: "utf8" });
 
 describe.each(ENGINES)("tinyini/%s against its original", (name) => {
+  it("checks Unicode separators after = without converting a boxed string twice", async () => {
+    const { ours, theirs } = await engine(name);
+    const text = "a=1\r\nb=x\u2028y\rc=x\u2029y\nd=2";
+    const toString = vi.fn(() => text);
+    const expected = theirs.parse(text);
+    expect(ours.parse(text)).toEqual(expected);
+    expect(ours.parse(Object.assign(Object(text), { toString }))).toEqual(expected);
+    expect(toString).toHaveBeenCalledOnce();
+  });
+
   it("parses mutated inputs as the original does, throws included", () => {
     expect(run("scripts/fuzz.ts", "10000", "1", name)).toMatch(
       / calls \(\d+ throw in .+\): 0 differences$/m,
