@@ -230,21 +230,23 @@ export function find(value: string, www = true, email = true, first = false): Li
   // URLs, then xmpp:, mailto: and emails, each through the text the one
   // before left. A match it turns down, it searches again from the next
   // character.
-  const needs = [hasScheme || hasWww, value.includes("xmpp:"), value.includes("mailto:"), hasAt];
+  const needs = [
+    hasScheme || hasWww,
+    hasAt && value.includes("xmpp:"),
+    hasAt && value.includes("mailto:"),
+    email,
+  ];
   for (let s = 0; s < 4; s++) {
     const search = s ? SEARCHES[s]! : www ? URL : HTTP;
     if (!needs[s]) continue;
-    links.sort((a, b) => a.index - b.index);
-    const gaps: number[] = [];
-    let from = 0;
-    for (const link of links) {
-      if (link.index > from) gaps.push(from, link.index);
-      from = link.lastIndex;
-    }
-    if (from < n) gaps.push(from, n);
-    for (let g = 0; g < gaps.length; g += 2) {
-      const start = gaps[g]!;
-      const run = value.slice(start, gaps[g + 1]);
+    // Existing links are in order. Matches appended during this pass only
+    // delimit gaps for the next search.
+    const count = links.length;
+    for (let gap = 0; gap <= count; gap++) {
+      const start = gap ? links[gap - 1]!.lastIndex : 0;
+      const stop = gap < count ? links[gap]!.index : n;
+      if (start === stop) continue;
+      const run = value.slice(start, stop);
       search.lastIndex = 0;
       for (let m; (m = search.exec(run));) {
         const index = start + m.index;
@@ -293,13 +295,14 @@ export function find(value: string, www = true, email = true, first = false): Li
           if (ok) add("xmpp:", index, index + whole.length);
         } else if (search === MAILTO) {
           if (ok) add("mailto:", index, index + whole.length);
-        } else if ((ok &&= email)) add("mailto:", index, index + whole.length, "mailto:");
+        } else if (ok) add("mailto:", index, index + whole.length, "mailto:");
         if (!ok) search.lastIndex = retry;
         else if (first) return links;
       }
     }
+    if (links.length > count) links.sort((a, b) => a.index - b.index);
   }
-  return links.sort((a, b) => a.index - b.index);
+  return links;
 }
 
 /** The `http://` or `https://` link at the start of `value`, if there's one. */
