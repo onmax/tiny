@@ -43,18 +43,19 @@ export function snippet({ buffer, position, line }: Omit<Mark, "name" | "snippet
   if (!buffer) return null;
   const starts = [0];
   const ends: number[] = [];
-  let found = -1;
+  let found = 0;
   for (const { index, 0: end } of buffer.matchAll(/\r?\n|\r|\0/g)) {
     ends.push(index);
     starts.push(index + end.length);
-    if (position <= index && found < 0) found = starts.length - 2;
+    if (position <= index) {
+      if (ends.length === found + 3) break;
+    } else found++;
   }
-  if (found < 0) found = starts.length - 1;
   const width = String(Math.min(line + 2, ends.length)).length;
   const half = ((75 - width) >> 1) - 1;
   let result = "";
   // Three lines before, the mark's line and its caret, two lines after.
-  for (let i = Math.max(0, found - 3); i <= found || (i <= found + 2 && i < ends.length); i++) {
+  for (let i = Math.max(0, found - 3); i <= found || i < ends.length; i++) {
     const at = position - starts[found]! + starts[i]!;
     let start = starts[i]!;
     let end = ends[i]!;

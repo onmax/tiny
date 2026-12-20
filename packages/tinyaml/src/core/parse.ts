@@ -301,7 +301,7 @@ let handles = new Map<string, string>();
 // marks point into and what counts the lines in it, and where `original` got
 // to in it, each to read on from. The parser forgets them once it's done, and
 // a document parsed inside another gives the outer one's back.
-// js-yaml 4 reads the whole input for each warning's snippet.
+// js-yaml 4 scans from the start for each warning's snippet.
 let marked: [string, string, ReturnType<typeof countLines>] | undefined;
 let mapped: [input: string, buffer: string, i: number, dropped: number] | undefined;
 

@@ -74,6 +74,23 @@ describe("dump", () => {
     );
   });
 
+  it("keeps tabs from becoming indentation when folding at a space", () => {
+    const text =
+      "one two  three four five\n\tlong indented text to keep\nsix seven \teight nine ten";
+    expect(
+      dump(text, {
+        lineWidth: 10,
+        scalarStyleRules: [
+          (layout) => {
+            layout.style = SCALAR_STYLE.FOLDED_BLOCK;
+          },
+        ],
+      }),
+    ).toBe(
+      ">-\n  one two \n  three four\n  five\n  \tlong indented text to keep\n  six\n  seven \teight\n  nine ten\n",
+    );
+  });
+
   it("takes the presenter options", () => {
     expect(
       dump(
