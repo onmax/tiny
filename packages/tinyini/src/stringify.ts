@@ -50,16 +50,17 @@ export function stringify(value: object, options: StringifyOptions = {}): string
       const v = own(o[k], k);
       // parse drops __proto__ keys, so they aren't written.
       if (skipped(v) || k === "__proto__") continue;
-      if (Array.isArray(v))
+      if (Array.isArray(v)) {
+        let key: string | undefined;
         // Up to the length it had before any toJSON ran, cut to a whole
         // number, as JSON.stringify.
         for (let i = 0, n = +v.length; i + 1 <= n; i++) {
           const item = own(v[i], "" + i);
           if (item && typeof item === "object")
             throw new TypeError("tinyini can't write an object inside an array");
-          lines.push(text(k, KEY) + "[]", scalar(skipped(item) ? null : item));
+          lines.push((key ??= text(k, KEY) + "[]"), scalar(skipped(item) ? null : item));
         }
-      else if (v && typeof v === "object") children.push([k, v]);
+      } else if (v && typeof v === "object") children.push([k, v]);
       else lines.push(text(k, k.length > 2 && k.endsWith("[]") ? /^/ : KEY), scalar(v));
     }
     let width = 0;
