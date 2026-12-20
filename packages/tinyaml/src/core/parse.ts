@@ -598,8 +598,11 @@ export function parse(input: string, use: Engine): unknown[] {
   if (first) looseAt = undefined;
   const docs: unknown[] = [];
   try {
-    // yaml drops it with the others below.
-    src = !yaml && input.charCodeAt(0) === 0xfeff ? input.slice(1) : input;
+    // yaml drops only one mark per line. Leave a doubled one for the pass below.
+    src =
+      input.charCodeAt(0) === 0xfeff && (!yaml || input.charCodeAt(1) !== 0xfeff)
+        ? input.slice(1)
+        : input;
     if (src.includes("\r")) src = src.replace(/\r\n?/g, "\n");
     // js-yaml reads the input with a line break added at its end.
     if (lines && src && !src.endsWith("\n")) src += "\n";
