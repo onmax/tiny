@@ -41,6 +41,7 @@ export function scan(root: string): Project {
   );
   const files = listed.filter((file) => SCRIPT.test(file) || COMPONENT.test(file));
   const lockfile = findLockfile(root);
+  const yarn = packageManager(root).name === "yarn";
   const found: Found[] = [];
   for (const manifest of manifests) {
     const json = readJson(join(root, manifest));
@@ -64,7 +65,7 @@ export function scan(root: string): Project {
         const linked = fromNodeModules(dir, name);
         const resolved =
           linked ?? (lockfile ? fromLockfile(lockfile, dir, name, range) : undefined);
-        const alias = npmAlias(name, range, resolved?.name);
+        const alias = npmAlias(name, range, resolved?.name, yarn);
         if (alias) {
           // The alias still owns imports below this manifest.
           found.push({

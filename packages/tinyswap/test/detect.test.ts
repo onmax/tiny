@@ -83,7 +83,7 @@ describe("detection", () => {
   it("distinguishes an npm alias without a version from a plain npm range", () => {
     const root = project({
       "package.json": {
-        dependencies: { ini: "npm:other", "js-yaml": "npm:4.1.0", yaml: "npm:^2" },
+        dependencies: { ini: "npm:other", "js-yaml": "npm:4", yaml: "npm:^2" },
       },
       "package-lock.json": {
         packages: { "node_modules/ini": { name: "other", version: "3.0.0" } },
@@ -91,8 +91,19 @@ describe("detection", () => {
     });
     expect(found(root)).toEqual([
       expect.objectContaining({ name: "ini", reason: "ini is an alias for other" }),
-      expect.objectContaining({ name: "js-yaml", target: "tinyaml/js-yaml" }),
+      expect.objectContaining({ name: "js-yaml", reason: "js-yaml is an alias for 4" }),
       expect.objectContaining({ name: "yaml", target: "tinyaml/yaml" }),
+    ]);
+  });
+
+  it("accepts bare Yarn versions but preserves numeric-prefixed package names", () => {
+    const root = project({
+      "package.json": { dependencies: { "js-yaml": "npm:4.1.0", yaml: "npm:2fast" } },
+      "yarn.lock": '"yaml@npm:2fast":\n  version: 2.0.0\n',
+    });
+    expect(found(root)).toEqual([
+      expect.objectContaining({ name: "js-yaml", target: "tinyaml/js-yaml" }),
+      expect.objectContaining({ name: "yaml", reason: "yaml is an alias for 2fast" }),
     ]);
   });
 
