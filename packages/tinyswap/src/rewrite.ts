@@ -44,7 +44,9 @@ export function findSpecifiers(
   const specifiers: Specifier[] = [];
   let markup = "";
   let last = 0;
-  for (const block of scriptBlocks(code, file)) {
+  const blocks = scriptBlocks(code, file);
+  if ("error" in blocks) return blocks;
+  for (const block of blocks) {
     const found = parseBlock(block.code, file, block.offset, block.lang);
     if ("error" in found) return found;
     specifiers.push(...found.specifiers);
@@ -53,6 +55,23 @@ export function findSpecifiers(
   }
   setLines(code, specifiers);
   return { specifiers, markup: markup + code.slice(last) };
+}
+
+// Keep a literal package prefix even when an interpolated subpath has its
+// own quotes. Only the static part needs decoding by Oxc.
+export function* markupStrings(markup: string) {
+  for (const [, quote, raw = ""] of markup.matchAll(/(["'`])([^"'`]+)/g)) {
+    const text = quote === "`" ? raw.split("${", 1)[0]! : raw;
+    yield raw;
+    if (!text.includes("\\")) continue;
+    const { program } = parseSync("literal.js", `(${quote}${text}${quote})`, {
+      preserveParens: false,
+    });
+    const statement = program.body[0];
+    if (statement?.type !== "ExpressionStatement") continue;
+    const literal = stringLiteral(statement.expression);
+    if (literal) yield literal.value;
+  }
 }
 
 /** `code` with each specifier's text replaced by `replace`'s result, where it gives one. */
@@ -80,20 +99,30 @@ function langOf(file: string): Lang {
   return "jsx";
 }
 
-// Consume tags, styles and template expressions as units so a literal "<!--"
-// inside them cannot hide the next script. Only scripts capture a body.
-const componentParts = new RegExp(
-  [
-    /<!--(?:(?!<!--)[\s\S])*?-->/,
-    /<script\b([^>]*)>([\s\S]*?)<\/script\s*>/,
-    /<style\b[^>]*>[\s\S]*?<\/style\s*>/,
-    /<[a-z](?:[^<>"']|"[^"]*"|'[^']*')*>/,
-    /\{(?:[^{}<]|<!--)*\}/,
-  ]
-    .map((part) => part.source)
-    .join("|"),
-  "gi",
-);
+// Comparisons inside expression attributes don't delimit the opening tag.
+function openingTagEnd(code: string, start: number) {
+  let depth = 0;
+  let quote = "";
+  for (let i = start; i < code.length; i++) {
+    const char = code[i]!;
+    if (quote) {
+      if (depth && char === "\\") i++;
+      else if (char === quote) quote = "";
+    } else if (char === '"' || char === "'" || (depth && char === "`")) {
+      quote = char;
+    } else if (char === "{") {
+      depth++;
+    } else if (depth && char === "}") {
+      depth--;
+    } else if (!depth && char === ">") {
+      return i;
+    } else if (char === "<" && (!depth || /^<(?:\/|(?:script|style)[\s/>])/i.test(code.slice(i)))) {
+      // An unmatched brace can hide the real end of this tag.
+      break;
+    }
+  }
+  return -1;
+}
 
 // The <script> blocks of a .vue, .svelte or .astro file, and an .astro file's
 // frontmatter, which is TypeScript.
@@ -113,13 +142,28 @@ function scriptBlocks(code: string, file: string) {
       start = frontmatter[0].length;
     }
   }
-  for (const match of code.slice(start).matchAll(componentParts)) {
-    const [whole, attributes = "", body] = match;
-    if (body === undefined) continue;
+  const parts =
+    /<!--(?:(?!<!--)[\s\S])*?-->|\{(?:[^{}<]|<(?!\/|(?:script|style)[\s/>]))*\}|<((?:script|style)(?=[\s/>])|[a-z])/gi;
+  parts.lastIndex = start;
+  for (let match = parts.exec(code); match; match = parts.exec(code)) {
+    const tag = match[1]?.toLowerCase();
+    if (!tag) continue;
+    const end = openingTagEnd(code, parts.lastIndex);
+    // Retrying inside an attribute could rewrite a script in a string.
+    if (end < 0) return { error: `unclear opening tag at line ${lineOf(code, match.index)}` };
+    const attributes = code.slice(parts.lastIndex, end);
+    parts.lastIndex = end + 1;
+    if (attributes.endsWith("/") || (tag !== "script" && tag !== "style")) continue;
+    const close = tag === "script" ? /<\/script\s*>/gi : /<\/style\s*>/gi;
+    close.lastIndex = parts.lastIndex;
+    const closing = close.exec(code);
+    if (!closing) continue;
+    parts.lastIndex = close.lastIndex;
+    if (tag === "style") continue;
     const lang = /\blang=["']?(tsx?|ts|jsx)\b/.exec(attributes)?.[1] as Lang | undefined;
     blocks.push({
-      code: body,
-      offset: start + match.index + whole.indexOf(">") + 1,
+      code: code.slice(end + 1, closing.index),
+      offset: end + 1,
       lang: lang ?? (file.endsWith(".astro") ? "ts" : "jsx"),
     });
   }

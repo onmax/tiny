@@ -307,6 +307,26 @@ const { match } = require("linkify-it");
     });
   });
 
+  it.each(["/[{]/.test(s)", "/* { */ flag"])(
+    "leaves an ambiguous opening tag alone with %s",
+    (condition) => {
+      const code = `<div data-x={${condition} ? "<script>import 'js-yaml';</script>" : ""}></div><script>import 'js-yaml'</script>`;
+      const root = project({
+        "package.json": { dependencies: { "js-yaml": "^4.1.0" } },
+        "a.astro": code,
+        "b.ts": `import "js-yaml";`,
+      });
+      const result = migrate(root, ["js-yaml"]);
+      expect(read(root, "a.astro")).toBe(code);
+      expect(read(root, "b.ts")).toBe(`import "tinyaml/js-yaml";`);
+      expect(result.skipped).toMatchObject([{ file: "a.astro" }]);
+      expect(JSON.parse(read(root, "package.json")).dependencies).toEqual({
+        "js-yaml": "^4.1.0",
+        tinyaml: "^1.2.0",
+      });
+    },
+  );
+
   it("keeps an original a component's markup names", () => {
     const root = project({
       "package.json": { dependencies: { "js-yaml": "^4.1.0" } },
@@ -325,6 +345,28 @@ const { match } = require("linkify-it");
     expect(JSON.parse(read(root, "package.json")).dependencies).toEqual({
       "js-yaml": "^4.1.0",
       tinyaml: "^1.2.0",
+    });
+  });
+
+  it.each([
+    String.raw`<!-- <script>import "js\x2dyaml";</script> -->`,
+    String.raw`{#await import('js\u002dyaml') then yaml}{/await}`,
+    '{#await import(`js-yaml/lib/${flag ? "type" : "schema"}.js`) then mod}{/await}',
+    "{#await import(`js-yaml/\\u006cib/${suffix}`) then mod}{/await}",
+    "{#await import(`js\\x2dyaml/lib/${suffix}`) then mod}{/await}",
+  ])("keeps only the dependency named in skipped markup %s", (markup) => {
+    const root = project({
+      "package.json": { dependencies: { "js-yaml": "^4.1.0", json5: "^2.2.3" } },
+      "a.svelte": `<script>import "js-yaml"; import "json5";</script>${markup}`,
+    });
+    migrate(root, ["js-yaml", "json5"]);
+    expect(read(root, "a.svelte")).toBe(
+      `<script>import "tinyaml/js-yaml"; import "tinyjson5/json5";</script>${markup}`,
+    );
+    expect(JSON.parse(read(root, "package.json")).dependencies).toEqual({
+      "js-yaml": "^4.1.0",
+      tinyaml: "^1.2.0",
+      tinyjson5: "^1.2.0",
     });
   });
 

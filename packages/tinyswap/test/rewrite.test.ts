@@ -195,11 +195,46 @@ describe("components", () => {
 
   it.each([
     `<template>{{ "<!--" }}</template>`,
+    `<template>{{ a < b ? "<!--" : "" }}</template>`,
     `<template><div title="<!--">example</div></template>`,
     `<style>p::before { content: "<!--"; }</style>`,
   ])("reads a live script after %s", (markup) => {
     const code = `${markup}\n<script setup>const close = "-->"; import "js-yaml";</script>\n<!-- end -->`;
     expect(migrate(code, "a.vue")).toBe(code.replace('"js-yaml"', '"tinyaml/js-yaml"'));
+  });
+
+  it.each([
+    `<style src="./theme.css" />`,
+    `<template><style-guide /></template>`,
+    `<template><script-preview /></template>`,
+    `<script src="./theme.js" />`,
+    `<style src="a > b.css" />`,
+  ])("reads only the live script between %s and a style block", (prefix) => {
+    const code =
+      prefix +
+      String.raw`<script setup>import "js\x2dyaml";</script><style scoped>div {color:red}</style>`;
+    expect(migrate(code, "a.vue")).toBe(code.replace(String.raw`js\x2dyaml`, "tinyaml/js-yaml"));
+  });
+
+  it.each([`data-small={a < b}`, `data-large={a > b}`, `data-range={{ inside: a<b && c>d }}`])(
+    "preserves Astro script attributes with comparisons in %s",
+    (attribute) => {
+      const code = `<script type="module" ${attribute}>import 'js-yaml'</script>`;
+      expect(migrate(code, "a.astro")).toBe(code.replace("'js-yaml'", "'tinyaml/js-yaml'"));
+    },
+  );
+
+  it("keeps nested Astro attributes intact and rewrites only the live script", () => {
+    const prefix = `<div data-x={{ a: { b: "} <script>import 'js-yaml';</script>" } }}></div>`;
+    const open = `<script define:vars={{ config: { enabled: true } }}>`;
+    expect(migrate(prefix + open + "import 'js-yaml'</script>", "a.astro")).toBe(
+      prefix + open + "import 'tinyaml/js-yaml'</script>",
+    );
+  });
+
+  it("skips self-closing Astro scripts with comparison attributes", () => {
+    const code = `<script data-small={a < b} /><script>import 'js-yaml'</script>`;
+    expect(migrate(code, "a.astro")).toBe(code.replace("'js-yaml'", "'tinyaml/js-yaml'"));
   });
 
   it("does not match braces across a script tag", () => {

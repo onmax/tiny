@@ -5,7 +5,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { FIELDS, readJson, type Field, type Found, type Project } from "./detect.ts";
 import { EXPORTS, libraryOf, type Library, type Tiny } from "./libraries.ts";
-import { findSpecifiers, replaceSpecifiers, type Specifier } from "./rewrite.ts";
+import { findSpecifiers, markupStrings, replaceSpecifiers, type Specifier } from "./rewrite.ts";
 
 export interface Change {
   line: number;
@@ -52,6 +52,7 @@ export function plan(project: Project, names: string[], ranges: Record<Tiny, str
   // A declaration with no drop-in still decides which imports are its own.
   const declared = project.found.filter((found) => names.includes(found.library.name));
   const picked = declared.filter((found) => found.target);
+  const pickedNames = new Set(picked.map(({ library }) => library.name));
   const edits: Edit[] = [];
   const skipped: Skipped[] = [];
   // Each dependency, as its package.json and name, with an import that
@@ -79,15 +80,20 @@ export function plan(project: Project, names: string[], ranges: Record<Tiny, str
       continue;
     }
     // A component's markup can import too, as in Svelte's `{#await import("yaml")}`.
-    for (const name of new Set(picked.map(({ library }) => library.name))) {
-      const escaped = name.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
-      if (!result.markup || !new RegExp(`["'\`]${escaped}(?:/[^"'\`]*)?["'\`]`).test(result.markup))
-        continue;
-      skipped.push({
-        file,
-        reason: `it names ${name} outside its <script> blocks, which tinyswap doesn't rewrite`,
-      });
-      for (const found of picked) if (found.library.name === name) keep(found);
+    if (result.markup) {
+      const originals = new Set<string>();
+      for (const value of markupStrings(result.markup)) {
+        const match = libraryOf(value);
+        if (match) originals.add(match.library.name);
+      }
+      for (const name of pickedNames) {
+        if (!originals.has(name)) continue;
+        skipped.push({
+          file,
+          reason: `it names ${name} outside its <script> blocks, which tinyswap doesn't rewrite`,
+        });
+        for (const found of picked) if (found.library.name === name) keep(found);
+      }
     }
     const decisions = new Map<Specifier, { target?: string; reason?: string }>();
     const mocked = new Set<string>();
