@@ -158,79 +158,55 @@ interface Node {
   [key: string]: unknown;
 }
 
-/**
- * A parsed item, linked to the next one in its list, since writes to an array
- * would call any setter Array.prototype has for an index.
- */
-interface Item {
-  type: number;
-  /** The key, the comment's indicator, or the section's name. */
-  a: string;
-  /** The value or the comment's text. */
-  b: string;
-  first: Item | null;
-  last: Item | null;
-  next: Item | null;
-}
-
-const item = (type: number, a: string): Item => ({
-  type,
-  a,
-  b: "",
-  first: null,
-  last: null,
-  next: null,
-});
-
-/**
- * A list's items as serde writes them once the parse is done: each object
- * and array built one assignment at a time, and a body left out while it's
- * empty.
- */
-function build(list: Item): Node[] {
-  const out: Node[] = [];
-  let i = 0;
-  for (let it = list.first; it; it = it.next) {
-    const node = {} as Node;
-    if (it.type === 2) {
-      node.type = "Section";
-      node.name = it.a;
-      if (it.first) node.body = build(it);
-    } else if (it.type === 0) {
-      node.type = "Pair";
-      node.key = it.a;
-      node.value = it.b;
-    } else {
-      node.type = "Comment";
-      node.indicator = it.a;
-      node.value = it.b;
-    }
-    out[i++] = node;
-  }
-  return out;
-}
-
 /** The AST of an EditorConfig INI file, as one-ini's `parse_to_json` returns it. */
 export function parse_to_json(contents: string): { version: string; body?: Node[] } {
   const text = utf16(contents);
-  const top = item(-1, "");
-  let target = top;
-  let last = top;
-  scan(text, (type, start, end) => {
-    const value = text.slice(start, end);
-    if (type === 1 || type === 4) last.b = value;
-    else {
-      const list = type === 2 ? top : target;
-      last = item(type, value);
-      if (list.last) list.last.next = last;
-      else list.first = last;
-      list.last = last;
-      if (type === 2) target = last;
-    }
-  });
   const out = {} as { version: string; body?: Node[] };
   out.version = version();
-  if (top.first) out.body = build(top);
+  const top: Node[] = [];
+  let count = 0;
+  let section: Node | undefined;
+  let body: Node[] | undefined;
+  let size = 0;
+  let key = "";
+
+  // Match serde's assignment order, including for inherited setters: finish
+  // a section's children before adding it, and omit empty bodies.
+  const finishSection = () => {
+    if (!section) return;
+    if (body) section.body = body;
+    top[count++] = section;
+  };
+
+  scan(text, (type, start, end) => {
+    const value = text.slice(start, end);
+    if (type === 0 || type === 3) {
+      key = value;
+      return;
+    }
+    const node = {} as Node;
+    if (type === 2) {
+      finishSection();
+      node.type = "Section";
+      node.name = value;
+      section = node;
+      body = undefined;
+      size = 0;
+      return;
+    }
+    if (type === 1) {
+      node.type = "Pair";
+      node.key = key;
+    } else {
+      node.type = "Comment";
+      node.indicator = key;
+    }
+    node.value = value;
+    if (section) (body ??= [])[size++] = node;
+    else top[count++] = node;
+  });
+  finishSection();
+  if (count) out.body = top;
   return out;
 }
 

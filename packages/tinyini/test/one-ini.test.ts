@@ -41,6 +41,17 @@ describe("one-ini", () => {
     });
   });
 
+  it("keeps adjacent sections separate and omits the body of an empty section", () => {
+    for (const ini of [one, one01]) {
+      expect(ini.parse_to_json("a=b\n[one]\n;c\n[two]\n[three]\nx=y").body).toStrictEqual([
+        { type: "Pair", key: "a", value: "b" },
+        { type: "Section", name: "one", body: [{ type: "Comment", indicator: ";", value: "c" }] },
+        { type: "Section", name: "two" },
+        { type: "Section", name: "three", body: [{ type: "Pair", key: "x", value: "y" }] },
+      ]);
+    }
+  });
+
   it("gives UTF-8 byte offsets, and Rust's error for bytes that aren't UTF-8", () => {
     expect([...one.parse_to_uint32array(Buffer.from("é=ü\n[ß]"))]).toEqual([
       0, 0, 2, 1, 3, 5, 2, 7, 9,
