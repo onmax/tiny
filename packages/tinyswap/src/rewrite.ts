@@ -197,26 +197,34 @@ function parseBlock(
       }
       // `const { load } = require("js-yaml")` and `require("js-yaml").load`
       // read names from it.
-      case "VariableDeclarator": {
-        const id = node.id as Node;
-        const argument = requireArgument(node.init);
+      case "VariableDeclarator":
+      case "AssignmentExpression": {
+        const id = (node.id ?? node.left) as Node;
+        const argument = requireArgument(node.init ?? node.right);
         if (argument && id.type === "ObjectPattern")
           add(
             argument,
             "require",
             (id.properties as Node[]).flatMap((property) =>
-              property.type === "Property" && !property.computed ? [nameOf(property.key)] : [],
+              property.type === "Property" ? propertyNames(property.key, property.computed) : [],
             ),
           );
         break;
       }
       case "MemberExpression": {
         const argument = requireArgument(node.object);
-        if (argument && !node.computed) add(argument, "require", [nameOf(node.property)]);
+        if (argument) add(argument, "require", propertyNames(node.property, node.computed));
       }
     }
   });
   return { specifiers: [...found.values()] };
+}
+
+// A computed key like [name] reads a variable, but ["name"] is a known export.
+function propertyNames(key: unknown, computed: unknown): string[] {
+  if (!computed) return [nameOf(key)];
+  const literal = stringLiteral(key);
+  return literal ? [literal.value] : [];
 }
 
 // The argument of a `require()` call.

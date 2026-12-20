@@ -124,6 +124,33 @@ const config: {| name: string |} = { name: "app" };`,
     });
   });
 
+  it("keeps require calls that read missing exports by key", () => {
+    const kept = [
+      'const first = require("yaml")["parseDocument"];',
+      'const { ["parseDocument"]: second } = require("yaml");',
+      "let third;",
+      '({ parseDocument: third } = require("yaml"));',
+      'const fourth = require("yaml")[`parseDocument`];',
+    ];
+    const root = project({
+      "package.json": { dependencies: { yaml: "^2.8.0" } },
+      "a.cjs": [...kept, 'const parse = require("yaml")["parse"];'].join("\n"),
+    });
+    const result = migrate(root, ["yaml"]);
+    expect(read(root, "a.cjs")).toBe(
+      [...kept, 'const parse = require("tinyaml/yaml")["parse"];'].join("\n"),
+    );
+    expect(result.skipped).toEqual(
+      [1, 2, 4, 5].map((line) => ({
+        specifier: "yaml",
+        file: "a.cjs",
+        line,
+        reason: "tinyaml/yaml doesn't export parseDocument",
+      })),
+    );
+    expect(result.manifests[0]?.kept).toEqual(["yaml"]);
+  });
+
   it("reports an import of a name the drop-in doesn't export", () => {
     const root = project({
       "package.json": { dependencies: { yaml: "^2.8.0", jju: "^1.4.0" } },
