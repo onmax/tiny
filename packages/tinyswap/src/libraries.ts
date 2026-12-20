@@ -227,7 +227,7 @@ export function npmAlias(
   const version = spec.replace(/^~/, "");
   let alias = spec;
   if (at > 0) alias = spec.slice(0, at);
-  else if (/[\s|^<>=*]/.test(spec)) return;
+  else if (/[\s|^<>=]/.test(spec)) return;
   else if (partsOf(version) || /^v?\d+\.\d+\.\d+-[\w.-]+(?:\+[\w.-]+)?$/.test(version)) {
     // npm:4 can name a package or a Yarn range.
     if (installedName) alias = installedName;

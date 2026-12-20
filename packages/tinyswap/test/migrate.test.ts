@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import { scan } from "../src/detect.ts";
 import { apply, plan } from "../src/migrate.ts";
-import { installed, project, read } from "./fixture.ts";
+import { installed, project, read, type Files } from "./fixture.ts";
 
 const RANGES = {
   tinyaml: "^1.2.0",
@@ -366,6 +366,43 @@ const { match } = require("linkify-it");
     expect(result.manifests).toEqual([]);
   });
 
+  it("keeps an installed package whose name looks like a wildcard range", () => {
+    const root = project({
+      "package.json": { dependencies: { "js-yaml": "npm:4.*" } },
+      "node_modules/js-yaml/package.json": { name: "4.*", version: "4.1.0" },
+      "main.js": 'import "js-yaml";',
+    });
+    const result = migrate(root, ["js-yaml"]);
+    expect(result.edits).toEqual([]);
+    expect(result.manifests).toEqual([]);
+  });
+
+  it("keeps npm aliases even when the workspace installation is stale", () => {
+    const projects: Files[] = [
+      { "package.json": { packageManager: "npm@11.0.0" } },
+      {
+        "package.json": { private: true },
+        "package-lock.json": {
+          packages: { "child/node_modules/js-yaml": { name: "4", version: "1.0.0" } },
+        },
+      },
+    ];
+    for (const metadata of projects) {
+      const root = project(
+        {
+          ...metadata,
+          "child/package.json": { dependencies: { "js-yaml": "npm:4" } },
+          ...installed("js-yaml", "4.1.0", "child/"),
+          "child/main.js": 'import "js-yaml";',
+        },
+        { git: true },
+      );
+      const result = migrate(root, ["js-yaml"]);
+      expect(result.edits).toEqual([]);
+      expect(result.manifests).toEqual([]);
+    }
+  });
+
   it("does not reactivate an overridden dependency when migrating the optional one", () => {
     const root = project({
       "package.json": { dependencies: { ini: "^1" }, optionalDependencies: { ini: "^3" } },
@@ -379,7 +416,7 @@ const { match } = require("linkify-it");
   });
 
   it("uses the locked version for Yarn npm ranges", () => {
-    for (const range of ["~4.1.0", "4.1.0 || 4.1.1", "4.1.0||4.1.1", "4.1.0 - 4.1.2"]) {
+    for (const range of ["4.*", "~4.1.0", "4.1.0 || 4.1.1", "4.1.0||4.1.1", "4.1.0 - 4.1.2"]) {
       const root = project({
         "package.json": { dependencies: { "js-yaml": `npm:${range}` } },
         "yarn.lock": `"js-yaml@npm:${range}":\n  version: 4.1.0\n`,
