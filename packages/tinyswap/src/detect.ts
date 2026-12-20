@@ -41,7 +41,7 @@ export function scan(root: string): Project {
   );
   const files = listed.filter((file) => SCRIPT.test(file) || COMPONENT.test(file));
   const lockfile = findLockfile(root);
-  const yarn = packageManager(root).name === "yarn";
+  const manager = detectManager(root, lockfile);
   const found: Found[] = [];
   for (const manifest of manifests) {
     const json = readJson(join(root, manifest));
@@ -65,9 +65,12 @@ export function scan(root: string): Project {
         const linked = fromNodeModules(dir, name);
         const resolved =
           linked ?? (lockfile ? fromLockfile(lockfile, dir, name, range) : undefined);
-        // An ancestor's installation can predate the workspace alias.
-        const installedName = linked?.inherited && !yarn ? undefined : resolved?.name;
-        const alias = npmAlias(name, range, installedName, yarn);
+        // In npm, even a numeric alias names a package. Installed copies can be stale.
+        const installedName =
+          manager === "npm" || (linked?.inherited && manager !== "yarn")
+            ? undefined
+            : resolved?.name;
+        const alias = npmAlias(name, range, installedName, manager === "yarn");
         if (alias) {
           // The alias still owns imports below this manifest.
           found.push({
@@ -188,17 +191,18 @@ export function findLockfile(root: string): string | undefined {
 /** The package manager that installs the project, and where to run it. */
 export function packageManager(root: string): { name: PackageManager; dir: string } {
   const lockfile = findLockfile(root);
+  return {
+    name: detectManager(root, lockfile) ?? "npm",
+    dir: lockfile ? dirname(lockfile) : root,
+  };
+}
+
+function detectManager(root: string, lockfile: string | undefined): PackageManager | undefined {
   if (lockfile)
-    return {
-      name: LOCKFILES[lockfile.slice(dirname(lockfile).length + 1) as keyof typeof LOCKFILES],
-      dir: dirname(lockfile),
-    };
+    return LOCKFILES[lockfile.slice(dirname(lockfile).length + 1) as keyof typeof LOCKFILES];
   const declared = readJson(join(root, "package.json"))?.packageManager;
   const name = typeof declared === "string" ? declared.split("@")[0] : undefined;
-  return {
-    name: name === "pnpm" || name === "yarn" || name === "bun" ? name : "npm",
-    dir: root,
-  };
+  if (name === "npm" || name === "pnpm" || name === "yarn" || name === "bun") return name;
 }
 
 function fromLockfile(
