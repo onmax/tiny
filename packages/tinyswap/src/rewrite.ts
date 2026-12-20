@@ -117,10 +117,11 @@ function parseBlock(
   lang: Lang,
 ): { specifiers: Specifier[] } | { error: string } {
   const sourceType = file.endsWith(".cjs") || file.endsWith(".cts") ? "commonjs" : "unambiguous";
-  let result = parseSync(file, code, { lang, sourceType });
+  const options = { lang, sourceType, preserveParens: false } as const;
+  let result = parseSync(file, code, options);
   // A .js file can use `<` where JSX can't, as in an old-style type cast.
   if (result.errors.length && lang === "jsx")
-    result = parseSync(file, code, { lang: "js", sourceType });
+    result = parseSync(file, code, { ...options, lang: "js" });
   const [error] = result.errors;
   if (error) {
     const at = error.labels[0]?.start;

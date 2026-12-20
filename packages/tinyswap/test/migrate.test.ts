@@ -131,6 +131,9 @@ const config: {| name: string |} = { name: "app" };`,
       "let third;",
       '({ parseDocument: third } = require("yaml"));',
       'const fourth = require("yaml")[`parseDocument`];',
+      'require("yaml")[("parseDocument")]("x");',
+      '(require("yaml"))["parseDocument"]("x");',
+      'const { [("parseDocument")]: fifth } = require("yaml");',
     ];
     const root = project({
       "package.json": { dependencies: { yaml: "^2.8.0" } },
@@ -141,7 +144,7 @@ const config: {| name: string |} = { name: "app" };`,
       [...kept, 'const parse = require("tinyaml/yaml")["parse"];'].join("\n"),
     );
     expect(result.skipped).toEqual(
-      [1, 2, 4, 5].map((line) => ({
+      [1, 2, 4, 5, 6, 7, 8].map((line) => ({
         specifier: "yaml",
         file: "a.cjs",
         line,
