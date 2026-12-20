@@ -3,20 +3,11 @@
 // Usage: node scripts/js-yaml-v5-dump-fuzz.ts [cases] [seed]
 import * as real from "js-yaml5";
 import * as tiny from "../src/js-yaml-v5/index.ts";
-import {
-  CR_VALUES,
-  expectCount,
-  expectWritten,
-  iterationsArg,
-  mulberry32,
-  seedArg,
-} from "./support.ts";
+import { dumpInputs } from "./dump-inputs.ts";
+import { CR_VALUES, expectCount, expectWritten, iterationsArg, seedArg } from "./support.ts";
 
 const cases = iterationsArg(process.argv[2], 50000);
-const rand = mulberry32(seedArg(process.argv[3]));
-const int = (n: number) => Math.floor(rand() * n);
-const pick = <T>(list: readonly T[]): T => list[int(list.length)]!;
-const chance = (p: number) => rand() < p;
+const { rand, int, pick, chance, str, numbers } = dumpInputs(5, seedArg(process.argv[3]));
 
 class Point {
   declare x: number;
@@ -83,123 +74,6 @@ function schemas(lib: Lib): unknown[] {
   ];
 }
 const schemaSets = [schemas(tiny), schemas(real)];
-
-const pieces = [
-  ..."abcxyzABZ019_.-+:#?,[]{}&*!|>'\"%@`=~<\\/ \t\n\r\0\x07\x1B\x7F\x85\xA0\u2028\u2029\uFEFF\uFFFE\uFFFF".split(
-    "",
-  ),
-  "\uD800",
-  "\uDC00",
-  "\u00E9",
-  "\u65E5\u672C",
-  "\u{1F600}",
-  "\u{10FFFF}",
-  "\uE000",
-  "\uFEFE",
-  "\uFFFD",
-  "\x9F",
-  "\xA1",
-  ": ",
-  " #",
-  "- ",
-  "? ",
-  "  ",
-  "\n\n",
-  " \n",
-  "\r\n",
-  "\r\n\r\n",
-  "\n ",
-  "---",
-  "...",
-  "<<",
-  "''",
-  "true",
-  "False",
-  "NULL",
-  "~",
-  "null",
-  "yes",
-  "No",
-  "on",
-  "OFF",
-  "y",
-  "N",
-  "=",
-  "1:20",
-  "1_0:2",
-  "+1",
-  "-0",
-  "08",
-  "0x1F",
-  "0o17",
-  "0b101",
-  "1e5",
-  "1.5",
-  ".5",
-  "-.inf",
-  ".NaN",
-  "2001-12-14",
-  "2001-1-1 1:02:03",
-  "12_3",
-  "word",
-  "longerword",
-  "supercalifragilistic",
-];
-const atoms = [
-  "",
-  " ",
-  "a",
-  "yes",
-  "1:30",
-  "-",
-  "?",
-  ":",
-  "#",
-  "true",
-  "0.5",
-  "2020-01-01",
-  "word",
-  "=",
-];
-
-// Words, runs of spaces and line breaks, for folding.
-function prose(): string {
-  let s = chance(0.2) ? pick([" ", "\n", "  "]) : "";
-  for (let n = int(80); n--;) {
-    s += "abcdefghijklmnopqrstuvwxyz".slice(0, 1 + int(14));
-    s += chance(0.85) ? " " : pick(["  ", "\n", "\n\n", "\n  ", " \n", "\n\n\n", "", "\t"]);
-  }
-  return s + (chance(0.3) ? pick(["\n", "\n\n", " "]) : "");
-}
-
-function str(): string {
-  if (chance(0.15)) return pick(atoms);
-  if (chance(0.15)) return prose();
-  let s = "";
-  const n = chance(0.1) ? 20 + int(120) : int(8);
-  for (let i = 0; i < n; i++) s += chance(0.3) ? " " + pick(pieces) : pick(pieces);
-  if (chance(0.03)) s = s.repeat(1 + int(60));
-  return s;
-}
-
-const numbers = [
-  0,
-  -0,
-  1,
-  -1,
-  42,
-  1.5,
-  -2.25,
-  1e21,
-  1e-7,
-  5e-324,
-  2 ** 53,
-  -(2 ** 31),
-  NaN,
-  Infinity,
-  -Infinity,
-  0.1 + 0.2,
-];
 
 function scalar(): unknown {
   switch (int(22)) {
