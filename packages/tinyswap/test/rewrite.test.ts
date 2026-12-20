@@ -195,11 +195,25 @@ describe("components", () => {
 
   it.each([
     `<template>{{ "<!--" }}</template>`,
+    `<template>{{ a < b ? "<!--" : "" }}</template>`,
     `<template><div title="<!--">example</div></template>`,
     `<style>p::before { content: "<!--"; }</style>`,
   ])("reads a live script after %s", (markup) => {
     const code = `${markup}\n<script setup>const close = "-->"; import "js-yaml";</script>\n<!-- end -->`;
     expect(migrate(code, "a.vue")).toBe(code.replace('"js-yaml"', '"tinyaml/js-yaml"'));
+  });
+
+  it.each([
+    `<style src="./theme.css" />`,
+    `<template><style-guide /></template>`,
+    `<template><script-preview /></template>`,
+    `<script src="./theme.js" />`,
+    `<style src="a > b.css" />`,
+  ])("reads only the live script between %s and a style block", (prefix) => {
+    const code =
+      prefix +
+      String.raw`<script setup>import "js\x2dyaml";</script><style scoped>div {color:red}</style>`;
+    expect(migrate(code, "a.vue")).toBe(code.replace(String.raw`js\x2dyaml`, "tinyaml/js-yaml"));
   });
 
   it("does not match braces across a script tag", () => {

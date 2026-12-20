@@ -328,6 +328,25 @@ const { match } = require("linkify-it");
     });
   });
 
+  it.each([
+    String.raw`<!-- <script>import "js\x2dyaml";</script> -->`,
+    String.raw`{#await import('js\u002dyaml') then yaml}{/await}`,
+  ])("keeps only the escaped dependency in skipped markup %s", (markup) => {
+    const root = project({
+      "package.json": { dependencies: { "js-yaml": "^4.1.0", json5: "^2.2.3" } },
+      "a.svelte": `<script>import "js-yaml"; import "json5";</script>${markup}`,
+    });
+    migrate(root, ["js-yaml", "json5"]);
+    expect(read(root, "a.svelte")).toBe(
+      `<script>import "tinyaml/js-yaml"; import "tinyjson5/json5";</script>${markup}`,
+    );
+    expect(JSON.parse(read(root, "package.json")).dependencies).toEqual({
+      "js-yaml": "^4.1.0",
+      tinyaml: "^1.2.0",
+      tinyjson5: "^1.2.0",
+    });
+  });
+
   it("keeps every original markup could import when no package.json owns it", () => {
     const root = project({
       "package.json": { private: true },

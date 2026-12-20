@@ -55,6 +55,23 @@ export function findSpecifiers(
   return { specifiers, markup: markup + code.slice(last) };
 }
 
+// Look for quoted names even inside attributes, then let Oxc decode escapes.
+export function* markupStrings(markup: string) {
+  for (const [, quote, text = ""] of markup.matchAll(/(["'`])([^"'`]+)(?=\1)/g)) {
+    if (!text.includes("\\")) {
+      yield text;
+      continue;
+    }
+    const { program } = parseSync("literal.js", `(${quote}${text}${quote})`, {
+      preserveParens: false,
+    });
+    const statement = program.body[0];
+    if (statement?.type !== "ExpressionStatement") continue;
+    const literal = stringLiteral(statement.expression);
+    if (literal) yield literal.value;
+  }
+}
+
 /** `code` with each specifier's text replaced by `replace`'s result, where it gives one. */
 export function replaceSpecifiers(
   code: string,
@@ -81,14 +98,13 @@ function langOf(file: string): Lang {
 }
 
 // Consume tags, styles and template expressions as units so a literal "<!--"
-// inside them cannot hide the next script. Only scripts capture a body.
+// inside them cannot hide the next script. Only paired script and style tags have a body.
 const componentParts = new RegExp(
   [
     /<!--(?:(?!<!--)[\s\S])*?-->/,
-    /<script\b([^>]*)>([\s\S]*?)<\/script\s*>/,
-    /<style\b[^>]*>[\s\S]*?<\/style\s*>/,
+    /<(script|style)(?=[\s>])((?:[^<>"']|"[^"]*"|'[^']*')*)(?<!\/)>([\s\S]*?)<\/\1\s*>/,
     /<[a-z](?:[^<>"']|"[^"]*"|'[^']*')*>/,
-    /\{(?:[^{}<]|<!--)*\}/,
+    /\{(?:[^{}<]|<(?!\/|(?:script|style)[\s/>]))*\}/,
   ]
     .map((part) => part.source)
     .join("|"),
@@ -114,12 +130,12 @@ function scriptBlocks(code: string, file: string) {
     }
   }
   for (const match of code.slice(start).matchAll(componentParts)) {
-    const [whole, attributes = "", body] = match;
-    if (body === undefined) continue;
+    const [, tag, attributes = "", body] = match;
+    if (tag?.toLowerCase() !== "script" || body === undefined) continue;
     const lang = /\blang=["']?(tsx?|ts|jsx)\b/.exec(attributes)?.[1] as Lang | undefined;
     blocks.push({
       code: body,
-      offset: start + match.index + whole.indexOf(">") + 1,
+      offset: start + match.index + "<script>".length + attributes.length,
       lang: lang ?? (file.endsWith(".astro") ? "ts" : "jsx"),
     });
   }
