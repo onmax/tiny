@@ -352,16 +352,24 @@ export function findNodeAtOffset(
   offset: number,
   includeRightBound = false,
 ): Node | undefined {
-  if (contains(node, offset, includeRightBound)) {
-    const children = node.children;
-    if (Array.isArray(children))
-      for (let i = 0; i < children.length && children[i]!.offset <= offset; i++) {
-        const item = findNodeAtOffset(children[i]!, offset, includeRightBound);
-        if (item) return item;
-      }
-    return node;
+  if (!contains(node, offset, includeRightBound)) return undefined;
+  for (let children = node.children; Array.isArray(children); children = node.children) {
+    // Siblings end in source order. At a shared boundary the earlier one wins
+    // when its right edge is included, even if a comma is missing.
+    let low = 0;
+    let high = children.length;
+    // Probe the first child first, also the common case for property keys.
+    for (let mid = 0; low < high; mid = (low + high) >>> 1) {
+      const child = children[mid]!;
+      const end = child.offset + child.length;
+      if (end < offset || (end === offset && !includeRightBound)) low = mid + 1;
+      else high = mid;
+    }
+    const child = children[low];
+    if (!child || child.offset > offset) break;
+    node = child;
   }
-  return undefined;
+  return node;
 }
 
 /** Parses the text and calls the visitor for each object, array and literal it reaches. */
