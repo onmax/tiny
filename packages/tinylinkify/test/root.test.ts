@@ -108,6 +108,19 @@ describe("find", () => {
     ]);
   });
 
+  it("keeps links found in separate searches in source order", () => {
+    const text =
+      '/d@c.io https://example.com mailto:foo@a.-b xmpp:foo@a.-b/txt "www.hello.world" /a@foo.bar';
+    expect(find(text).map(({ index, lastIndex, text }) => [index, lastIndex, text])).toEqual([
+      [1, 7, "d@c.io"],
+      [8, 27, "https://example.com"],
+      [28, 43, "mailto:foo@a.-b"],
+      [44, 61, "xmpp:foo@a.-b/txt"],
+      [63, 78, "www.hello.world"],
+      [81, 90, "a@foo.bar"],
+    ]);
+  });
+
   it("reads UTF-16 code units, as micromark does", () => {
     expect(urls("www.點看.com https://例え.テスト/パス")).toEqual([
       "http://www.點看.com",
