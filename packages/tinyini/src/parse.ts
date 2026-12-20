@@ -65,7 +65,7 @@ export function parse(text: string): Record<string, any> {
       continue;
     }
     // A key is a JSON string, or the text up to the first `=`.
-    const match = c === 34 ? /^("(?:\\[^]|[^\\"])*")\s*(\[\])?\s*(=|$)/.exec(t) : null;
+    const match = c === 34 ? /^("(?:\\[^]|[^\\"])*")\s*(\[\]\s*)?(=|$)/.exec(t) : null;
     let key = match ? json(match[1]!) : undefined;
     let array = !!match?.[2];
     let rest: string;

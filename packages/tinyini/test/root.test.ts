@@ -54,6 +54,11 @@ k = v
     });
   });
 
+  it("keeps a quoted prefix in a plain key when more text follows", () => {
+    const key = '"first"   second';
+    expect(parse(`${key} = value`)).toEqual({ [key]: "value" });
+  });
+
   it("nests sections as it reads them, and a section replaces a value", () => {
     const value = parse("[b.c]\nx = 1\n[a]\ny = 2\n[b]\nz = 3\nq = 1\n[b.q]\nw = 4\n[n]\n[n.m]");
     expect(Object.keys(value)).toEqual(["b", "a", "n"]);
