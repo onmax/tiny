@@ -30,7 +30,7 @@ export function stale(): string | undefined {
   const built = Object.values(ENTRIES).map((file) =>
     existsSync(file) ? statSync(file).mtimeMs : 0,
   );
-  const sources = ["package.json", "tsconfig.json", "vite.config.ts"].map(root);
+  const sources = ["package.json", "tsconfig.json", "vite.config.ts", "../mapper.mjs"].map(root);
   for (const file of readdirSync(root("src"), { recursive: true, encoding: "utf8" }))
     sources.push(root(`src/${file}`));
   const oldest = Math.min(...built);

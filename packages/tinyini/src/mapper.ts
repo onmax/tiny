@@ -5,6 +5,7 @@
 // file's value, so an import is typed as resolveJsonModule types a .json one.
 // No entry imports it. The protocol:
 // https://github.com/microsoft/typescript-go/blob/main/internal/contentmapper/hostimpl.go
+import { serve } from "../../mapper.mjs";
 import { parse } from "./parse.ts";
 
 // The code after "tinyini" in what TypeScript prints.
@@ -49,26 +50,4 @@ function handle(method: string, params: any): unknown {
   throw new Error(`unknown method ${method}`);
 }
 
-// JSON-RPC over stdin and stdout, each message after a Content-Length header,
-// as in the Language Server Protocol.
-const send = (message: object) => {
-  const body = JSON.stringify({ jsonrpc: "2.0", ...message });
-  process.stdout.write(`Content-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`);
-};
-let input = Buffer.alloc(0);
-process.stdin.on("data", (chunk: Buffer) => {
-  input = Buffer.concat([input, chunk]);
-  for (let end; (end = input.indexOf("\r\n\r\n")) >= 0;) {
-    const length = Number(/content-length: *(\d+)/i.exec(input.toString("latin1", 0, end))?.[1]);
-    if (input.length < end + 4 + length) return;
-    const { id, method, params } = JSON.parse(input.toString("utf8", end + 4, end + 4 + length));
-    input = input.subarray(end + 4 + length);
-    // Notifications, which have no id, need no answer.
-    if (id === undefined) continue;
-    try {
-      send({ id, result: handle(method, params) });
-    } catch (error) {
-      send({ id, error: { code: -32603, message: String(error) } });
-    }
-  }
-});
+serve(handle);
