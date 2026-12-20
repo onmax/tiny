@@ -44,7 +44,9 @@ export function findSpecifiers(
   const specifiers: Specifier[] = [];
   let markup = "";
   let last = 0;
-  for (const block of scriptBlocks(code, file)) {
+  const blocks = scriptBlocks(code, file);
+  if ("error" in blocks) return blocks;
+  for (const block of blocks) {
     const found = parseBlock(block.code, file, block.offset, block.lang);
     if ("error" in found) return found;
     specifiers.push(...found.specifiers);
@@ -115,7 +117,7 @@ function openingTagEnd(code: string, start: number) {
     } else if (!depth && char === ">") {
       return i;
     } else if (char === "<" && (!depth || /^<(?:\/|(?:script|style)[\s/>])/i.test(code.slice(i)))) {
-      // Recover at a script or style boundary after an unmatched brace.
+      // An unmatched brace can hide the real end of this tag.
       break;
     }
   }
@@ -147,7 +149,8 @@ function scriptBlocks(code: string, file: string) {
     const tag = match[1]?.toLowerCase();
     if (!tag) continue;
     const end = openingTagEnd(code, parts.lastIndex);
-    if (end < 0) continue;
+    // Retrying inside an attribute could rewrite a script in a string.
+    if (end < 0) return { error: `unclear opening tag at line ${lineOf(code, match.index)}` };
     const attributes = code.slice(parts.lastIndex, end);
     parts.lastIndex = end + 1;
     if (attributes.endsWith("/") || (tag !== "script" && tag !== "style")) continue;

@@ -307,6 +307,26 @@ const { match } = require("linkify-it");
     });
   });
 
+  it.each(["/[{]/.test(s)", "/* { */ flag"])(
+    "leaves an ambiguous opening tag alone with %s",
+    (condition) => {
+      const code = `<div data-x={${condition} ? "<script>import 'js-yaml';</script>" : ""}></div><script>import 'js-yaml'</script>`;
+      const root = project({
+        "package.json": { dependencies: { "js-yaml": "^4.1.0" } },
+        "a.astro": code,
+        "b.ts": `import "js-yaml";`,
+      });
+      const result = migrate(root, ["js-yaml"]);
+      expect(read(root, "a.astro")).toBe(code);
+      expect(read(root, "b.ts")).toBe(`import "tinyaml/js-yaml";`);
+      expect(result.skipped).toMatchObject([{ file: "a.astro" }]);
+      expect(JSON.parse(read(root, "package.json")).dependencies).toEqual({
+        "js-yaml": "^4.1.0",
+        tinyaml: "^1.2.0",
+      });
+    },
+  );
+
   it("keeps an original a component's markup names", () => {
     const root = project({
       "package.json": { dependencies: { "js-yaml": "^4.1.0" } },
