@@ -1,6 +1,7 @@
 // js-yaml 5's `dump`, byte for byte. Like js-yaml 5 it turns the value into
 // the same AST first, so `transform` sees the nodes it expects, then picks a
 // style for each scalar with the same rules and renders.
+import { fold } from "../shared/fold.ts";
 import { YAMLException } from "./error.ts";
 import { DUMP_SCHEMA, type Schema } from "./schema.ts";
 import { isPlainObject, mapTag, strTag, Y, type TagDefinition } from "./tags.ts";
@@ -425,48 +426,6 @@ function blockHeader(text: string, layout: ScalarLayout): string {
   return `${indicator}${keep ? "+" : clip ? "" : "-"}\n`;
 }
 
-const indented = (line: string) => line[0] === " " || line[0] === "\t";
-
-// Breaks one line at single spaces so pieces fit `width` where possible.
-function foldLine(line: string, width: number): string {
-  if (line === "" || indented(line)) return line;
-  const spaces = / [^ \t]/g;
-  let start = 0;
-  let curr = 0;
-  let result = "";
-  for (let match; (match = spaces.exec(line));) {
-    const next = match.index;
-    if (next - start > width) {
-      const end = curr > start ? curr : next;
-      result += `${line.slice(start, end)}\n`;
-      start = end + 1;
-    }
-    curr = next;
-  }
-  return (
-    result +
-    (line.length - start > width && curr > start
-      ? `${line.slice(start, curr)}\n${line.slice(curr + 1)}`
-      : line.slice(start))
-  );
-}
-
-function fold(text: string, width: number): string {
-  const lines = /(\n+)([^\n]*)/g;
-  let first = text.indexOf("\n");
-  if (first < 0) first = text.length;
-  lines.lastIndex = first;
-  let result = foldLine(text.slice(0, first), width);
-  let prevIndented = text[0] === "\n" || indented(text);
-  for (let match; (match = lines.exec(text));) {
-    const line = match[2]!;
-    const more = indented(line);
-    result += match[1]! + (!prevIndented && !more && line ? "\n" : "") + foldLine(line, width);
-    prevIndented = more;
-  }
-  return result;
-}
-
 function renderScalar(layout: ScalarLayout): string {
   const text = layout.node.value;
   const shift = layout.shiftOfContent;
@@ -479,7 +438,7 @@ function renderScalar(layout: ScalarLayout): string {
       return `|${blockHeader(text, layout)}${indentBlock(text, shift)}`;
     case FOLDED_BLOCK: {
       const width = layout.presenterOptions.lineWidth;
-      return `>${blockHeader(text, layout)}${indentBlock(fold(text, width === -1 ? Infinity : available(layout, width)), shift)}`;
+      return `>${blockHeader(text, layout)}${indentBlock(fold(text, width === -1 ? Infinity : available(layout, width), true), shift)}`;
     }
     default:
       return `"${text.replace(ESCAPE, (ch) => {
