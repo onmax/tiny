@@ -790,9 +790,9 @@ export function parse(src: string, reviver?: Reviver | ParseOptions, options?: P
       // byte order mark, up to the first document, and a directive up to a
       // comment, trimmed.
       let version: string | undefined;
-      for (const line of /^(?:\uFEFF?(?:%[^\n]*|[ \t]*(?:#[^\n]*|\r?))\n)*/
+      for (const [line] of /^(?:\uFEFF?(?:%[^\n]*|[ \t]*(?:#[^\n]*|\r?))\n)*/
         .exec(src)![0]
-        .split("\n")) {
+        .matchAll(/(?:^|\n)\uFEFF?%YAML[^\n]*/g)) {
         const [name, ...args] = line
           .split(/[ \t]#/)[0]!
           .trim()

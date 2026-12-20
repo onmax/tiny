@@ -389,6 +389,8 @@ describe("parse", () => {
       "%TAG ! !x\n%YAML\t1.1 # c\n---\nyes",
       "%YAML 2.0\n---\nyes",
       "%YAMLX 1.1\n---\nyes",
+      "# %YAML 1.1\n---\nyes",
+      "# c\u2028%YAML 1.1\n---\nyes",
       // A byte order mark may start any line before the document.
       "# c\n\uFEFF%YAML 1.1\n---\nyes",
       "# c\r\n\uFEFF%YAML 1.1\r\n---\r\nyes",
