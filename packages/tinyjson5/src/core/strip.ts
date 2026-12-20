@@ -14,8 +14,6 @@ export function strip(
 ): string {
   const outerMode = setMode(mode);
   try {
-    const blank = (start: number, end?: number) =>
-      whitespace ? text.slice(start, end).replace(strip5 ? /[^ \t\r\n]/g : /\S/g, " ") : "";
     // A trailing comma can only change the text since the previous one.
     let prefix = "";
     let result = "";
@@ -26,43 +24,42 @@ export function strip(
       const c = text.charCodeAt(i);
       if (c === 47 /* / */) {
         const d = text.charCodeAt(i + 1);
-        if (d === 47) {
-          // A line comment ends before the next "\n", which stays.
-          const end = text.indexOf("\n", i + 2);
+        const block = d === 42; /* * */
+        if (block || d === 47) {
+          let end = text.indexOf(block ? "*/" : "\n", i + 2);
+          if (end < 0) {
+            if (strip5 && block) break;
+            end = text.length;
+          } else if (block) end += 2;
           result += text.slice(offset, i);
-          if (end < 0) return prefix + result + blank(i);
-          result += blank(i, end);
-          offset = i = end;
-          continue;
-        }
-        if (d === 42 /* * */) {
-          const end = text.indexOf("*/", i + 2);
-          result += text.slice(offset, i);
-          if (end < 0) return prefix + result + (strip5 ? text.slice(i) : blank(i));
-          result += blank(i, end + 2);
-          offset = end + 2;
-          i = end + 1;
+          if (whitespace) {
+            const comment = text.slice(i, end);
+            // Most comments need only spaces. Preserve other whitespace where it occurs.
+            result += (strip5 ? /[\t\r\n]/ : /[^\S ]/).test(comment)
+              ? comment.replace(strip5 ? /[^ \t\r\n]/g : /\S/g, " ")
+              : " ".repeat(comment.length);
+          }
+          offset = end;
+          i = end - 1;
           continue;
         }
       }
       if (strip5 && trailingCommas) {
-        if (comma >= 0) {
+        if (comma >= 0 && c !== 32 && c !== 9 && c !== 13 && c !== 10) {
           if (c === 125 /* } */ || c === 93 /* ] */) {
             result += text.slice(offset, i);
             offset = i;
             prefix += result.slice(0, comma) + (whitespace ? " " : "");
             result = result.slice(comma + 1);
-            comma = -1;
-          } else if (c !== 32 && c !== 9 && c !== 13 && c !== 10) comma = -1;
+          }
+          comma = -1;
         } else if (c === 44 /* , */) comma = result.length + i - offset;
       }
       if (c === 34 /* " */ && !escaped(text, i)) {
-        let end = i;
-        do end = text.indexOf('"', end + 1);
-        while (end >= 0 && escaped(text, end));
+        do i = text.indexOf('"', i + 1);
+        while (i >= 0 && escaped(text, i));
         // A string that never ends runs to the end of the text, as it is.
-        if (end < 0) break;
-        i = end;
+        if (i < 0) break;
       }
     }
     return prefix + result + text.slice(offset);
@@ -73,7 +70,7 @@ export function strip(
 
 function escaped(text: string, at: number): boolean {
   if (strip2) return text.charCodeAt(at - 1) === 92 && text.charCodeAt(at - 2) !== 92;
-  let k = at;
-  while (text.charCodeAt(k - 1) === 92 /* \ */) k--;
-  return (at - k) % 2 === 1;
+  let odd = false;
+  while (text.charCodeAt(--at) === 92 /* \ */) odd = !odd;
+  return odd;
 }

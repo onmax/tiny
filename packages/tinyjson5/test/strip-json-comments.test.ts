@@ -25,6 +25,16 @@ describe("strip-json-comments", () => {
     expect(v5("/* */1")).toBe("     1");
   });
 
+  it("keeps UTF-16 offsets and each version's whitespace across long comments", () => {
+    const run = "word 🙂 ".repeat(1000);
+    const spaces = " ".repeat(run.length);
+    const text = "[" + "/*" + run + "\r\n\t\u2028" + run + "*/1,//" + run + "\n2]";
+    const expected = "[  " + spaces + "\r\n\t\u2028" + spaces + "  1,  " + spaces + "\n2]";
+    expect(v2(text)).toBe(expected);
+    expect(v3(text)).toBe(expected);
+    expect(v5(text)).toBe(expected.replace("\u2028", " "));
+  });
+
   it("strips trailing commas in v5, past comments but not past a second comma", () => {
     expect(v5('{"a":1, /* c */ }', { trailingCommas: true })).toBe('{"a":1          }');
     expect(v5("[1,,]", { trailingCommas: true })).toBe("[1,,]");
