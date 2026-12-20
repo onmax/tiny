@@ -33,8 +33,8 @@ can not read a block mapping entry; a multiline key may not be an implicit key
 a whitespace character is expected after the key-value separator within a block mapping
 tab characters must not be used in indentation
 alias node should not have any properties
+name of an alias node must contain at least one character
 
-unidentified alias "%s"
 abnormal merge sequence size
 cannot merge mappings; the provided source object is unacceptable
 duplicated mapping key
