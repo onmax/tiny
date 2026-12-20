@@ -276,20 +276,19 @@ function computeIndentLevel(content: string, options: FormattingOptions): number
 }
 
 function getEOL(options: FormattingOptions, text: string): string {
-  for (let i = 0; i < text.length; i++) {
-    const ch = text.charAt(i);
-    if (ch === "\r") {
-      if (i + 1 < text.length && text.charAt(i + 1) === "\n") {
-        return "\r\n";
-      }
-      return "\r";
-    } else if (ch === "\n") {
-      return "\n";
-    }
+  // Bound both searches so a file with only LF or only CR stops at its first line.
+  const blockSize = 4096;
+  for (let i = 0; i < text.length; i += blockSize) {
+    const block = text.slice(i, i + blockSize);
+    const lf = block.indexOf("\n");
+    const cr = block.indexOf("\r");
+    if (lf >= 0 && (cr < 0 || lf < cr)) return "\n";
+    if (cr >= 0) return text.charCodeAt(i + cr + 1) === 10 ? "\r\n" : "\r";
   }
   return (options && options.eol) || "\n";
 }
 
 export function isEOL(text: string, offset: number) {
-  return "\r\n".indexOf(text.charAt(offset)) !== -1;
+  const ch = text.charAt(offset);
+  return ch === "\r" || ch === "\n" || ch === "";
 }

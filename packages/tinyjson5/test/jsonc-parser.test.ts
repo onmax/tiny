@@ -56,6 +56,15 @@ describe("jsonc-parser", () => {
       );
   });
 
+  it("uses the first line ending even when it spans a block before the selection", () => {
+    for (const eol of ["\r\n", "\r", "\n"]) {
+      const prefix = "//".padEnd(4095, "x") + eol;
+      const text = prefix + "[1,2]\n";
+      const range = { offset: prefix.length, length: 5 };
+      expect(ours.format(text, range, {})).toEqual(theirs.format(text, range, {}));
+    }
+  });
+
   it("formats a range that starts before the text as jsonc-parser does", () => {
     const range = { offset: -5, length: 10 };
     expect(ours.format("\n [1]", range, {})).toEqual(theirs.format("\n [1]", range, {}));
