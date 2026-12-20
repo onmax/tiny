@@ -219,9 +219,12 @@ export function find(value: string, www = true, email = true, first = false): Li
       const host = domain(i);
       if (host >= 0) add("", i, (stop = path(host)), "http://");
     }
-    if (first && stop >= 0) return links;
+    if (first && stop >= 0) break;
     i = stop < 0 ? i + 1 : stop;
   }
+
+  text = "";
+  if (first && links.length) return links;
 
   // mdast-util-gfm-autolink-literal's search, of the text between links:
   // URLs, then xmpp:, mailto: and emails, each through the text the one
@@ -304,8 +307,8 @@ export function findAtStart(value: string): Link | undefined {
   text = value;
   n = value.length;
   rejectedDomain = -1;
-  if ((at(0) | 32) !== 104) return;
-  const found = protocol(0);
+  const found = (at(0) | 32) === 104 && protocol(0);
+  text = "";
   if (!found) return;
   const raw = value.slice(0, found[1]);
   return { schema: found[0], index: 0, lastIndex: found[1], text: raw, url: raw };
