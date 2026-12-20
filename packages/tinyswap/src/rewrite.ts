@@ -98,8 +98,11 @@ function scriptBlocks(code: string, file: string) {
       start = frontmatter[0].length;
     }
   }
-  for (const match of code.slice(start).matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)) {
-    const [whole, attributes = "", body = ""] = match;
+  // Consume a whole comment or script before looking for the next opening tag.
+  const parts = /<!--[\s\S]*?(?:-->|$)|<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi;
+  for (const match of code.slice(start).matchAll(parts)) {
+    const [whole, attributes = "", body] = match;
+    if (body === undefined) continue;
     const lang = /\blang=["']?(tsx?|ts|jsx)\b/.exec(attributes)?.[1] as Lang | undefined;
     blocks.push({
       code: body,
