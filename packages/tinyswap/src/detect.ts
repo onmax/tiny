@@ -65,7 +65,9 @@ export function scan(root: string): Project {
         const linked = fromNodeModules(dir, name);
         const resolved =
           linked ?? (lockfile ? fromLockfile(lockfile, dir, name, range) : undefined);
-        const alias = npmAlias(name, range, resolved?.name, yarn);
+        // An ancestor's installation can predate the workspace alias.
+        const installedName = linked?.inherited && !yarn ? undefined : resolved?.name;
+        const alias = npmAlias(name, range, installedName, yarn);
         if (alias) {
           // The alias still owns imports below this manifest.
           found.push({
@@ -150,11 +152,15 @@ interface Resolution {
 }
 
 // The package Node would load from `dir`.
-function fromNodeModules(dir: string, name: string): Resolution | undefined {
+function fromNodeModules(dir: string, name: string) {
   for (let at = dir; ; at = dirname(at)) {
     const json = readJson(join(at, "node_modules", name, "package.json"));
     if (typeof json?.version === "string")
-      return { name: typeof json.name === "string" ? json.name : undefined, version: json.version };
+      return {
+        name: typeof json.name === "string" ? json.name : undefined,
+        version: json.version,
+        inherited: at !== dir,
+      };
     if (dirname(at) === at) return undefined;
   }
 }
