@@ -31,9 +31,9 @@ describe("jsonc-parser", () => {
     const text = "[".repeat(51) + "]".repeat(51);
     const options = { tabSize: 4, insertSpaces: true };
     expect(ours.format(text, undefined, options)).toEqual(theirs.format(text, undefined, options));
-    expect(ours.format(text, undefined, options).some((edit) => edit.content === undefined)).toBe(
-      true,
-    );
+    const edits = ours.format(text, undefined, options);
+    expect(ours.applyEdits(text, edits)).toBe(theirs.applyEdits(text, edits));
+    expect(edits.some((edit) => edit.content === undefined)).toBe(true);
   });
 
   it("reads tabSize as jsonc-parser does, twice when its table has no such indent", () => {
@@ -59,6 +59,20 @@ describe("jsonc-parser", () => {
   it("formats a range that starts before the text as jsonc-parser does", () => {
     const range = { offset: -5, length: 10 };
     expect(ours.format("\n [1]", range, {})).toEqual(theirs.format("\n [1]", range, {}));
+  });
+
+  it("keeps insertion order at equal offsets and leaves the input edits untouched", () => {
+    const edits = [
+      { offset: 3, length: 1, content: "" },
+      { offset: 1, length: 0, content: "x" },
+      { offset: 1, length: 0, content: "y" },
+      { offset: 1, length: 2, content: "z" },
+    ];
+    const original = edits.slice();
+    expect(ours.applyEdits("abcde", edits)).toBe("axyze");
+    expect(edits).toEqual(original);
+    expect(() => ours.applyEdits("abc", edits)).toThrow("Overlapping edit");
+    expect(() => ours.applyEdits("abcde", edits.concat(edits))).toThrow("Overlapping edit");
   });
 
   it("names error codes without reading the exported enum", () => {
