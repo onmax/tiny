@@ -50,6 +50,9 @@ export function scan(root: string): Project {
       const deps = json[field];
       if (!deps || typeof deps !== "object") continue;
       for (const [name, range] of Object.entries(deps as Record<string, unknown>)) {
+        // npm lets optionalDependencies override the same key in dependencies.
+        if (field === "dependencies" && Object.hasOwn(json.optionalDependencies ?? {}, name))
+          continue;
         if (
           field === "peerDependencies" &&
           FIELDS.some((other) => Object.hasOwn(json[other] ?? {}, name))
@@ -57,7 +60,11 @@ export function scan(root: string): Project {
           continue;
         const library = byName.get(name);
         if (!library || typeof range !== "string") continue;
-        const alias = npmAlias(name, range);
+        const dir = join(root, dirname(manifest));
+        const linked = fromNodeModules(dir, name);
+        const resolved =
+          linked ?? (lockfile ? fromLockfile(lockfile, dir, name, range) : undefined);
+        const alias = npmAlias(name, range, resolved?.name);
         if (alias) {
           // The alias still owns imports below this manifest.
           found.push({
@@ -70,10 +77,7 @@ export function scan(root: string): Project {
           });
           continue;
         }
-        const dir = join(root, dirname(manifest));
-        const linked = fromNodeModules(dir, name);
-        const installed =
-          linked ?? (lockfile ? fromLockfile(lockfile, dir, name, range) : undefined);
+        const installed = resolved?.version;
         const parsed = installed === undefined ? undefined : parseVersion(installed);
         // null when the range allows versions with different drop-ins.
         const picked = parsed ? library.pick(parsed) : pickRange(library, range);
@@ -139,11 +143,17 @@ export function readJson(path: string): Record<string, unknown> | undefined {
   }
 }
 
-// The version Node would load from `dir`.
-function fromNodeModules(dir: string, name: string): string | undefined {
+interface Resolution {
+  name?: string;
+  version?: string;
+}
+
+// The package Node would load from `dir`.
+function fromNodeModules(dir: string, name: string): Resolution | undefined {
   for (let at = dir; ; at = dirname(at)) {
     const json = readJson(join(at, "node_modules", name, "package.json"));
-    if (typeof json?.version === "string") return json.version;
+    if (typeof json?.version === "string")
+      return { name: typeof json.name === "string" ? json.name : undefined, version: json.version };
     if (dirname(at) === at) return undefined;
   }
 }
@@ -184,14 +194,19 @@ export function packageManager(root: string): { name: PackageManager; dir: strin
   };
 }
 
-function fromLockfile(lockfile: string, dir: string, name: string, range: string) {
+function fromLockfile(
+  lockfile: string,
+  dir: string,
+  name: string,
+  range: string,
+): Resolution | undefined {
   const file = lockfile.slice(dirname(lockfile).length + 1);
   if (file === "bun.lockb" || !statSync(lockfile).isFile()) return undefined;
   const text = readFileSync(lockfile, "utf8");
   const importer = relative(dirname(lockfile), dir).split(sep).join("/");
-  if (file === "pnpm-lock.yaml") return fromPnpm(text, importer || ".", name);
-  if (file === "yarn.lock") return fromYarn(text, name, range);
-  if (file === "bun.lock") return fromBun(text, name);
+  if (file === "pnpm-lock.yaml") return { version: fromPnpm(text, importer || ".", name) };
+  if (file === "yarn.lock") return { version: fromYarn(text, name, range) };
+  if (file === "bun.lock") return { version: fromBun(text, name) };
   return fromNpm(text, importer, name);
 }
 
@@ -242,19 +257,19 @@ export function fromPnpm(text: string, importer: string, name: string): string |
 // file version as none.
 const cleanVersion = (text: string) => /^['"]?(\d+\.\d+\.\d+[^('"\s]*)/.exec(text)?.[1];
 
-function fromNpm(text: string, importer: string, name: string): string | undefined {
+function fromNpm(text: string, importer: string, name: string): Resolution | undefined {
   const json = JSON.parse(text) as {
-    packages?: Record<string, { version?: string }>;
-    dependencies?: Record<string, { version?: string }>;
+    packages?: Record<string, Resolution>;
+    dependencies?: Record<string, Resolution>;
   };
   // The nearest node_modules above the importer that has it, as Node looks.
   const dirs = importer ? importer.split("/") : [];
   for (let depth = dirs.length; depth >= 0; depth--) {
     const prefix = dirs.slice(0, depth).join("/");
-    const version = json.packages?.[`${prefix ? `${prefix}/` : ""}node_modules/${name}`]?.version;
-    if (version) return version;
+    const pkg = json.packages?.[`${prefix ? `${prefix}/` : ""}node_modules/${name}`];
+    if (pkg?.version) return pkg;
   }
-  return json.dependencies?.[name]?.version;
+  return json.dependencies?.[name];
 }
 
 // yarn 1 and yarn 2 and later both start an entry with its descriptors,

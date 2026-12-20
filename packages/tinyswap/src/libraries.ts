@@ -215,11 +215,14 @@ export function parseVersion(text: string): Version | undefined {
 }
 
 /** The package behind an npm alias. Yarn also writes plain ranges as npm:1.2.3. */
-export function npmAlias(name: string, range: string): string | undefined {
-  const match = /^npm:((?:@[^/]+\/)?[\w.-]+)(@|$)/.exec(range);
-  if (!match) return;
-  const alias = match[1]!;
-  if (!match[2] && partsOf(alias)) return;
+export function npmAlias(name: string, range: string, installedName?: string): string | undefined {
+  if (!range.startsWith("npm:")) return;
+  const spec = range.slice(4);
+  const at = spec.lastIndexOf("@");
+  // A bare npm:x can name a package or a Yarn range. Use the resolved name to tell.
+  let alias: string | undefined = spec;
+  if (at > 0) alias = spec.slice(0, at);
+  else if (/^(?:v?\d|[~^<>=*]|[xX](?:\.|$))/.test(spec)) alias = installedName;
   if (alias === name || (name === "@std/yaml" && alias === "@jsr/std__yaml")) return;
   return alias;
 }
