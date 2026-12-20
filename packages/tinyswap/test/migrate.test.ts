@@ -331,7 +331,10 @@ const { match } = require("linkify-it");
   it.each([
     String.raw`<!-- <script>import "js\x2dyaml";</script> -->`,
     String.raw`{#await import('js\u002dyaml') then yaml}{/await}`,
-  ])("keeps only the escaped dependency in skipped markup %s", (markup) => {
+    '{#await import(`js-yaml/lib/${flag ? "type" : "schema"}.js`) then mod}{/await}',
+    "{#await import(`js-yaml/\\u006cib/${suffix}`) then mod}{/await}",
+    "{#await import(`js\\x2dyaml/lib/${suffix}`) then mod}{/await}",
+  ])("keeps only the dependency named in skipped markup %s", (markup) => {
     const root = project({
       "package.json": { dependencies: { "js-yaml": "^4.1.0", json5: "^2.2.3" } },
       "a.svelte": `<script>import "js-yaml"; import "json5";</script>${markup}`,

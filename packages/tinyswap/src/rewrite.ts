@@ -55,13 +55,13 @@ export function findSpecifiers(
   return { specifiers, markup: markup + code.slice(last) };
 }
 
-// Look for quoted names even inside attributes, then let Oxc decode escapes.
+// Keep a literal package prefix even when an interpolated subpath has its
+// own quotes. Only the static part needs decoding by Oxc.
 export function* markupStrings(markup: string) {
-  for (const [, quote, text = ""] of markup.matchAll(/(["'`])([^"'`]+)(?=\1)/g)) {
-    if (!text.includes("\\")) {
-      yield text;
-      continue;
-    }
+  for (const [, quote, raw = ""] of markup.matchAll(/(["'`])([^"'`]+)/g)) {
+    const text = quote === "`" ? raw.split("${", 1)[0]! : raw;
+    yield raw;
+    if (!text.includes("\\")) continue;
     const { program } = parseSync("literal.js", `(${quote}${text}${quote})`, {
       preserveParens: false,
     });
