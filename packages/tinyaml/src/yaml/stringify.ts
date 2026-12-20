@@ -463,7 +463,8 @@ function blockString(value: string, ctx: Context, force?: boolean): string {
       !(lineWidth > 0 && value.split("\n").some((l) => l.length > lineWidth - indent.length)));
   if (!value) return literal ? "|\n" : ">\n";
   let chomp: string;
-  let end = /[\n\t ]*$/.exec(value)![0];
+  // Try the suffix only at the start of each run of white space.
+  let end = /(?<![\n\t ])[\n\t ]*$/.exec(value)![0];
   const endNlPos = end.indexOf("\n");
   if (endNlPos === -1) chomp = "-";
   else if (value === end || endNlPos !== end.length - 1) chomp = "+";
