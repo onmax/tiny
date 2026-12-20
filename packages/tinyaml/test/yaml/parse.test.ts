@@ -669,6 +669,16 @@ describe("parse", () => {
     expect(counter.linePos(5)).toEqual({ line: 2, col: 1 });
   });
 
+  it("drops one leading byte order mark and keeps marks in scalar content", () => {
+    for (const text of [
+      "\uFEFFa: x\n",
+      "\uFEFF\uFEFFa: x\n",
+      "\uFEFF# comment\r\n\uFEFFa: x\r\n",
+      "\uFEFFa: |\n  \uFEFFtext\n",
+    ])
+      expect(parse(text), JSON.stringify(text)).toEqual(yaml.parse(text));
+  });
+
   it("points into the source through CRLFs and byte order marks", () => {
     warnings();
     const at = (text: string) => {
