@@ -1,14 +1,11 @@
 // jsonc-parser 3.3.1's formatter (MIT, Copyright (c) Microsoft Corporation),
-// unchanged but for its imports and token numbers, and its edits compared
-// in place, marked "tinyjson5".
+// with imports and token numbers adapted, edits compared in place and
+// indentation strings cached on demand.
 import type { Edit, FormattingOptions, Range } from "./index.ts";
 import { createScanner } from "./scanner.ts";
-import {
-  cachedBreakLinesWithSpaces,
-  cachedSpaces,
-  supportedEols,
-  type SupportedEOL,
-} from "./string-intern.ts";
+
+const cachedSpaces = Array.from({ length: 20 }, (_, index) => " ".repeat(index));
+const maxCachedValues = 200;
 
 export function format(
   documentText: string,
@@ -42,7 +39,8 @@ export function format(
     rangeEnd = documentText.length;
   }
   const eol = getEOL(options, documentText);
-  const eolFastPathSupported = supportedEols.includes(eol as any);
+  const eolFastPathSupported = eol === "\n" || eol === "\r" || eol === "\r\n";
+  const lineIndents: string[] = [];
 
   let numberLineBreaks = 0;
 
@@ -66,10 +64,7 @@ export function format(
 
     const amountOfSpaces = indentValue.length * (initialIndentLevel + indentLevel);
 
-    if (
-      !eolFastPathSupported ||
-      amountOfSpaces > cachedBreakLinesWithSpaces[indentType][eol as SupportedEOL].length
-    ) {
+    if (!eolFastPathSupported || amountOfSpaces > maxCachedValues) {
       return eol + repeat(indentValue, initialIndentLevel + indentLevel);
     }
 
@@ -77,7 +72,10 @@ export function format(
       return eol;
     }
 
-    return cachedBreakLinesWithSpaces[indentType][eol as SupportedEOL][amountOfSpaces]!;
+    // jsonc-parser looks up index 200 too, just past the end of its table.
+    if (amountOfSpaces < maxCachedValues)
+      lineIndents[amountOfSpaces] ??= eol + indentType.repeat(amountOfSpaces);
+    return lineIndents[amountOfSpaces]!;
   }
 
   function scanNext(): number {
