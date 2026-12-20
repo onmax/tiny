@@ -403,6 +403,27 @@ const { match } = require("linkify-it");
     }
   });
 
+  it("respects each nested project's own package manager", () => {
+    const root = project(
+      {
+        "package.json": { private: true },
+        "a/package.json": { packageManager: "npm@11.0.0", dependencies: { "js-yaml": "npm:4" } },
+        "b/package.json": { dependencies: { "js-yaml": "npm:4" } },
+        "b/package-lock.json": {
+          packages: { "node_modules/js-yaml": { name: "4", version: "1.0.0" } },
+        },
+        ...installed("js-yaml", "4.1.0", "a/"),
+        ...installed("js-yaml", "4.1.0", "b/"),
+        "a/main.js": 'import "js-yaml";',
+        "b/main.js": 'import "js-yaml";',
+      },
+      { git: true },
+    );
+    const result = migrate(root, ["js-yaml"]);
+    expect(result.edits).toEqual([]);
+    expect(result.manifests).toEqual([]);
+  });
+
   it("does not reactivate an overridden dependency when migrating the optional one", () => {
     const root = project({
       "package.json": { dependencies: { ini: "^1" }, optionalDependencies: { ini: "^3" } },
