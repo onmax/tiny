@@ -39,6 +39,12 @@ describe("stringify", () => {
     );
   });
 
+  it("aligns by the escaped array key even when brackets are hidden", () => {
+    expect(
+      stringify({ "a;b": [1], k: 2 }, { align: true, bracketedArray: false, platform: "linux" }),
+    ).toBe("a\\;b   = 1\nk      = 2\n");
+  });
+
   it("writes the normalized options back, as ini does", () => {
     const options: Record<string, unknown> = { align: 1 };
     stringify({}, options);

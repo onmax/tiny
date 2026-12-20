@@ -70,13 +70,12 @@ function write(obj: any, o: Options): string {
   // writes it, so a getter is read as many times.
   let padToChars = 0;
   if (!legacy && o.align)
-    padToChars = safe(
-      keys
-        .filter((k) => obj[k] === null || Array.isArray(obj[k]) || typeof obj[k] !== "object")
-        .map((k) => (Array.isArray(obj[k]) ? `${k}[]` : k))
-        .concat([""])
-        .reduce((a, b) => (safe(a).length >= safe(b).length ? a : b)),
-    ).length;
+    padToChars = keys
+      .filter((k) => obj[k] === null || Array.isArray(obj[k]) || typeof obj[k] !== "object")
+      .reduce((width, k) => {
+        const key = Array.isArray(obj[k]) ? `${k}[]` : k;
+        return Math.max(width, safe(key).length);
+      }, 0);
 
   let out = "";
   const arraySuffix = legacy || o.bracketedArray ? "[]" : "";
