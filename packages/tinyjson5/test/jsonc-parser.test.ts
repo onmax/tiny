@@ -61,6 +61,17 @@ describe("jsonc-parser", () => {
     expect(ours.format("\n [1]", range, {})).toEqual(theirs.format("\n [1]", range, {}));
   });
 
+  it("finds the same node at shared edges, in gaps and in incomplete trees", () => {
+    for (const text of ['["a""b", 3, 4]', '{"a": [1, 2], /*c*/ "b": 3}', '{"x":, "y": [4, 5']) {
+      const root = ours.parseTree(text)!;
+      for (let offset = -1; offset <= text.length + 1; offset++)
+        for (const right of [false, true])
+          expect(ours.findNodeAtOffset(root, offset, right)).toBe(
+            theirs.findNodeAtOffset(root, offset, right),
+          );
+    }
+  });
+
   it("keeps insertion order at equal offsets and leaves the input edits untouched", () => {
     const edits = [
       { offset: 3, length: 1, content: "" },
