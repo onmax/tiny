@@ -31,6 +31,14 @@ describe("strip-json-comments", () => {
     expect(v5("[1,]", { trailingCommas: true, whitespace: false })).toBe("[1]");
   });
 
+  it("keeps earlier rows when a comment follows the last trailing comma", () => {
+    const rows = '[1,/*a*/],{"x":2, //b\n},';
+    expect(v5(`[${rows}]//end`, { trailingCommas: true })).toBe('[[1      ],{"x":2     \n} ]     ');
+    expect(v5(`[${rows}]/*end`, { trailingCommas: true, whitespace: false })).toBe(
+      '[[1],{"x":2 \n}]/*end',
+    );
+  });
+
   it("reads `whitespace` as v5 and v3 each do", () => {
     expect(v3("/**/", { whitespace: 0 as never })).toBe("    ");
     expect(v5("/**/", { whitespace: 0 as never })).toBe("");
