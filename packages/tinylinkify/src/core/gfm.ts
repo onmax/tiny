@@ -142,21 +142,26 @@ const SEARCHES = [URL, XMPP, MAILTO, EMAIL];
 
 const badLabel = (label = "") => !!label && (label.includes("_") || !/[\dA-Za-z]/.test(label));
 
-/** The URL without trailing punctuation, keeping closing parentheses while it has more opening ones. */
-function trim(url: string): string {
-  let i = url.length;
-  while (i > 0 && "!\"&'),.:;<>?]}".includes(url[i - 1]!)) i--;
-  if (i === url.length) return url;
-  let rest = url.slice(i);
-  url = url.slice(0, i);
-  const open = url.split("(").length - 1;
-  let closed = url.split(")").length - 1;
-  for (let close = rest.indexOf(")"); close !== -1 && open > closed; close = rest.indexOf(")")) {
-    url += rest.slice(0, close + 1);
-    rest = rest.slice(close + 1);
-    closed++;
+/** Keep punctuation through the last closing parenthesis that belongs to the URL. */
+function urlEnd(run: string, start: number, end: number): number {
+  let cut = end;
+  let hasClose = false;
+  while (cut > start && "!\"&'),.:;<>?]}".includes(run[cut - 1]!)) {
+    if (run[--cut] === ")") hasClose = true;
   }
-  return url;
+  if (!hasClose) return cut;
+  let balance = 0;
+  for (let i = start; i < cut; i++) {
+    if (run[i] === "(") balance++;
+    else if (run[i] === ")") balance--;
+  }
+  for (let i = cut; balance > 0 && i < end; i++) {
+    if (run[i] === ")") {
+      cut = i + 1;
+      balance--;
+    }
+  }
+  return cut;
 }
 
 /**
@@ -281,12 +286,11 @@ export function find(value: string, www = true, email = true, first = false): Li
           if (ok) {
             let end = search.lastIndex;
             while (end < run.length && !"\t\n\r ".includes(run[end]!)) end++;
-            const suffix = run.slice(search.lastIndex, end);
             search.lastIndex = end;
             add(
               scheme.slice(0, -2).toLowerCase(),
               index,
-              index + scheme.length + trim(host + suffix).length,
+              start + urlEnd(run, m.index, end),
               prefix,
             );
           }
