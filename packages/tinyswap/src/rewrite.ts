@@ -97,13 +97,21 @@ function langOf(file: string): Lang {
   return "jsx";
 }
 
+// Inside expression attributes, comparisons don't end the opening tag.
+// Keep literal script and style boundaries visible across unmatched braces.
+const expressionToken = /[^{}<"'`]|"[^"]*"|'[^']*'|`[^`]*`|<(?!\/|(?:script|style)[\s/>])/.source;
+const expression = String.raw`\{(?:${expressionToken}|\{(?:${expressionToken})*\})*\}`;
+const attributesPattern = String.raw`(?:[^<>"'{]|"[^"]*"|'[^']*'|${expression})*`;
+
 // Consume tags, styles and template expressions as units so a literal "<!--"
 // inside them cannot hide the next script. Only paired script and style tags have a body.
 const componentParts = new RegExp(
   [
     /<!--(?:(?!<!--)[\s\S])*?-->/,
-    /<(script|style)(?=[\s>])((?:[^<>"']|"[^"]*"|'[^']*')*)(?<!\/)>([\s\S]*?)<\/\1\s*>/,
-    /<[a-z](?:[^<>"']|"[^"]*"|'[^']*')*>/,
+    new RegExp(
+      String.raw`<(script|style)(?=[\s>])(${attributesPattern})(?<!\/)>([\s\S]*?)<\/\1\s*>`,
+    ),
+    new RegExp(`<[a-z]${attributesPattern}>`),
     /\{(?:[^{}<]|<(?!\/|(?:script|style)[\s/>]))*\}/,
   ]
     .map((part) => part.source)

@@ -216,6 +216,20 @@ describe("components", () => {
     expect(migrate(code, "a.vue")).toBe(code.replace(String.raw`js\x2dyaml`, "tinyaml/js-yaml"));
   });
 
+  it.each([
+    `data-small={a < b}`,
+    `data-large={a > b}`,
+    `data-range={{ inside: a<b && c>d }}`,
+  ])("preserves Astro script attributes with comparisons in %s", (attribute) => {
+    const code = `<script type="module" ${attribute}>import 'js-yaml'</script>`;
+    expect(migrate(code, "a.astro")).toBe(code.replace("'js-yaml'", "'tinyaml/js-yaml'"));
+  });
+
+  it("skips self-closing Astro scripts with comparison attributes", () => {
+    const code = `<script data-small={a < b} /><script>import 'js-yaml'</script>`;
+    expect(migrate(code, "a.astro")).toBe(code.replace("'js-yaml'", "'tinyaml/js-yaml'"));
+  });
+
   it("does not match braces across a script tag", () => {
     const code = `<template>{</template><script>const close = "}"; import "js-yaml";</script>`;
     expect(migrate(code, "a.vue")).toBe(code.replace('"js-yaml"', '"tinyaml/js-yaml"'));
