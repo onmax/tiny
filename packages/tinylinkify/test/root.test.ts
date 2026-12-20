@@ -108,6 +108,14 @@ describe("find", () => {
     ]);
   });
 
+  it("balances parentheses within each quoted URL after another link", () => {
+    expect(texts('a@b.co "www.example.org/a((b.)!)," "www.example.org/a)b(c.)"')).toEqual([
+      "a@b.co",
+      "www.example.org/a((b.)!)",
+      "www.example.org/a)b(c",
+    ]);
+  });
+
   it("keeps links found in separate searches in source order", () => {
     const text =
       '/d@c.io https://example.com mailto:foo@a.-b xmpp:foo@a.-b/txt "www.hello.world" /a@foo.bar';
