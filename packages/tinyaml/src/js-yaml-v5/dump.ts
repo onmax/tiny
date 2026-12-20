@@ -346,6 +346,20 @@ const preferredQuote = (layout: ScalarLayout): ScalarStyle =>
 const available = (layout: ScalarLayout, width: number) =>
   Math.max(Math.min(width, MIN_WIDTH), width - layout.shiftOfContent);
 
+// Fold when some line is too long and can break at a space.
+function needsFolding(text: string, room: number): boolean {
+  let start = 0;
+  while (text.length - start > room) {
+    const lf = text.indexOf("\n", start);
+    const end = lf < 0 ? text.length : lf;
+    if (end - start > room && text[start] !== " " && / [^ \t]/.test(text.slice(start, end)))
+      return true;
+    if (lf < 0) break;
+    start = lf + 1;
+  }
+  return false;
+}
+
 const isPlain = (layout: ScalarLayout) => layout.style === PLAIN;
 
 export const DEFAULT_SCALAR_STYLE_RULES = {
@@ -379,14 +393,7 @@ export const DEFAULT_SCALAR_STYLE_RULES = {
       if (multiline) layout.style = LITERAL_BLOCK;
       return;
     }
-    // Fold when some line is too long and can break at a space.
-    const room = available(layout, width);
-    const fold =
-      text.length > room &&
-      text
-        .split("\n")
-        .some((line) => line.length > room && line[0] !== " " && / [^ \t]/.test(line));
-    if (fold) layout.style = FOLDED_BLOCK;
+    if (needsFolding(text, available(layout, width))) layout.style = FOLDED_BLOCK;
     else if (multiline) layout.style = LITERAL_BLOCK;
   },
   quoteInvalidPlain(layout: ScalarLayout): void {
@@ -405,12 +412,11 @@ const flowBreaks = (text: string, shift: number) =>
 
 // Indents every line but empty ones, and drops a final line break, which the
 // presenter adds back.
-const indentBlock = (text: string, shift: number) =>
-  text
-    .replace(/\n$/, "")
-    .split("\n")
-    .map((line) => line && " ".repeat(shift) + line)
-    .join("\n");
+function indentBlock(text: string, shift: number): string {
+  const indent = " ".repeat(shift);
+  const first = text && text[0] !== "\n" ? indent : "";
+  return first + text.replace(/\n$/, "").replace(/\n(?=[^\n])/g, "\n" + indent);
+}
 
 function blockHeader(text: string, layout: ScalarLayout): string {
   const indicator = /^\n* /.test(text) ? String(layout.shiftOfContent - layout.shiftOfParent) : "";
