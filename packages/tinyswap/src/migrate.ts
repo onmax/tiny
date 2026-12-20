@@ -237,6 +237,8 @@ function editManifest(
       continue;
     }
     delete json[field]![library.name];
+    // Removing an optional dependency must not activate the declaration it overrode.
+    if (field === "optionalDependencies") delete json.dependencies?.[library.name];
     removed.push(library.name);
     // Its types go with it, from wherever they are.
     for (const other of FIELDS)

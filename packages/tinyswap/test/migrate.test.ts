@@ -323,6 +323,59 @@ const { match } = require("linkify-it");
     expect(JSON.parse(read(root, "package.json"))).toEqual({ dependencies: { ini: "^7.0.0" } });
   });
 
+  it("keeps aliases that override dependencies or look like version ranges", () => {
+    const root = project({
+      "package.json": {
+        dependencies: { ini: "^3", yaml: "npm:x", json5: "npm:other~name@^2", "js-yaml": "npm:4" },
+        optionalDependencies: { ini: "npm:other@^3" },
+      },
+      "node_modules/ini/package.json": { name: "other", version: "3.0.0" },
+      "node_modules/yaml/package.json": { name: "x", version: "2.0.0" },
+      "package-lock.json": {
+        packages: { "node_modules/js-yaml": { name: "4", version: "4.1.0" } },
+      },
+      "main.js": 'import "ini"; import "yaml"; import "json5"; import "js-yaml";',
+    });
+    const result = migrate(root, ["ini", "yaml", "json5", "js-yaml"]);
+    expect(result.edits).toEqual([]);
+    expect(result.manifests).toEqual([]);
+  });
+
+  it("does not reactivate an overridden dependency when migrating the optional one", () => {
+    const root = project({
+      "package.json": { dependencies: { ini: "^1" }, optionalDependencies: { ini: "^3" } },
+      "main.js": 'import "ini";',
+    });
+    migrate(root, ["ini"]);
+    expect(read(root, "main.js")).toBe('import "tinyini/ini-v2";');
+    expect(JSON.parse(read(root, "package.json"))).toEqual({
+      optionalDependencies: { tinyini: RANGES.tinyini },
+    });
+  });
+
+  it("uses the locked version for compound Yarn npm ranges", () => {
+    for (const range of ["4.1.0 || 4.1.1", "4.1.0||4.1.1", "4.1.0 - 4.1.2"]) {
+      const root = project({
+        "package.json": { dependencies: { "js-yaml": `npm:${range}` } },
+        "yarn.lock": `"js-yaml@npm:${range}":\n  version: 4.1.0\n`,
+        "main.js": 'import "js-yaml";',
+      });
+      const result = migrate(root, ["js-yaml"]);
+      expect(read(root, "main.js")).toBe('import "tinyaml/js-yaml";');
+      expect(result.manifests).toHaveLength(1);
+    }
+  });
+
+  it("uses the installed version for a Yarn npm prerelease", () => {
+    const root = project({
+      "package.json": { dependencies: { "js-yaml": "npm:5.0.0-beta.1" } },
+      ...installed("js-yaml", "5.0.0-beta.1"),
+      "main.js": 'import "js-yaml";',
+    });
+    migrate(root, ["js-yaml"]);
+    expect(read(root, "main.js")).toBe('import "tinyaml/js-yaml-v5";');
+  });
+
   it("leaves imports a nearer package.json owns at a version with no drop-in", () => {
     const root = project({
       "package.json": { private: true, dependencies: { "js-yaml": "^4.1.0" } },
