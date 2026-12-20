@@ -396,6 +396,7 @@ folded: >
       "a\r\nb: [\r\n",
       "\uFEFFa\r\nb: [\r\n",
       "a\rb: [\r",
+      "# before\r\n".repeat(8) + "a: ]\r\nfirst\r\nsecond\r\nthird\r\n",
       "a: 1\r\nb: 2\r\nb: 3\r\n",
       "%FOO\r\n---\r\na: 1\r\n",
       "\uFEFF%FOO\r\n---\r\na: ]\r\n",
