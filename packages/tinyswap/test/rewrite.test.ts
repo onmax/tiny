@@ -198,7 +198,12 @@ describe("components", () => {
     `<template><div title="<!--">example</div></template>`,
     `<style>p::before { content: "<!--"; }</style>`,
   ])("reads a live script after %s", (markup) => {
-    const code = `${markup}\n<script setup>import "js-yaml";</script>\n<!-- end -->`;
+    const code = `${markup}\n<script setup>const close = "-->"; import "js-yaml";</script>\n<!-- end -->`;
+    expect(migrate(code, "a.vue")).toBe(code.replace('"js-yaml"', '"tinyaml/js-yaml"'));
+  });
+
+  it("does not match braces across a script tag", () => {
+    const code = `<template>{</template><script>const close = "}"; import "js-yaml";</script>`;
     expect(migrate(code, "a.vue")).toBe(code.replace('"js-yaml"', '"tinyaml/js-yaml"'));
   });
 

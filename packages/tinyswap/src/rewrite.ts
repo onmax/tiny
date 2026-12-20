@@ -80,6 +80,21 @@ function langOf(file: string): Lang {
   return "jsx";
 }
 
+// Consume tags, styles and template expressions as units so a literal "<!--"
+// inside them cannot hide the next script. Only scripts capture a body.
+const componentParts = new RegExp(
+  [
+    /<!--(?:(?!<!--)[\s\S])*?-->/,
+    /<script\b([^>]*)>([\s\S]*?)<\/script\s*>/,
+    /<style\b[^>]*>[\s\S]*?<\/style\s*>/,
+    /<[a-z](?:[^<>"']|"[^"]*"|'[^']*')*>/,
+    /\{(?:[^{}<]|<!--)*\}/,
+  ]
+    .map((part) => part.source)
+    .join("|"),
+  "gi",
+);
+
 // The <script> blocks of a .vue, .svelte or .astro file, and an .astro file's
 // frontmatter, which is TypeScript.
 function scriptBlocks(code: string, file: string) {
@@ -98,9 +113,7 @@ function scriptBlocks(code: string, file: string) {
       start = frontmatter[0].length;
     }
   }
-  // A literal "<!--" in a template or style must not pair with a later comment's end.
-  const parts = /<!--(?:(?!<!--)[\s\S])*?-->|<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi;
-  for (const match of code.slice(start).matchAll(parts)) {
+  for (const match of code.slice(start).matchAll(componentParts)) {
     const [whole, attributes = "", body] = match;
     if (body === undefined) continue;
     const lang = /\blang=["']?(tsx?|ts|jsx)\b/.exec(attributes)?.[1] as Lang | undefined;
