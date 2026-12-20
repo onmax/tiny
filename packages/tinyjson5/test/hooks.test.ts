@@ -43,6 +43,12 @@ describe.each(pairs)("against %s", (_, ours, theirs) => {
     expect(ours.stringify(make())).toBe(theirs.stringify(make()));
   });
 
+  it("keeps the first occurrence of each converted key in replacer order", () => {
+    const keys = ["b", new Number(3), "a", 3, new String("b"), "3"];
+    const value = { a: { 3: 1, b: 4 }, b: 2, 3: "x" };
+    expect(ours.stringify(value, keys)).toBe(theirs.stringify(value, keys));
+  });
+
   it("converts each replacer list item before reading the next", () => {
     const make = () => {
       const list: unknown[] = [];

@@ -45,13 +45,13 @@ function write(value: any, replacer: any, space: any): string | undefined {
   if (typeof replacer === "function") {
     replacerFunc = replacer as Replacer;
   } else if (Array.isArray(replacer)) {
-    propertyList = [];
+    const keys = new Set<string>();
     const add = (v: unknown) => {
       let item: string | undefined;
       if (typeof v === "string") item = v;
       else if (typeof v === "number" || v instanceof String || v instanceof Number)
         item = String(v);
-      if (item !== undefined && !propertyList!.includes(item)) propertyList!.push(item);
+      if (item !== undefined) keys.add(item);
     };
     // JSON.stringify reads a replacer list by index, up to the length it
     // had, converting each item before it reads the next. json5 2 iterates it.
@@ -59,6 +59,7 @@ function write(value: any, replacer: any, space: any): string | undefined {
       for (let i = 0, length = Math.trunc(replacer.length); i < length; i++) add(replacer[i]);
     else if (v1) babelForOf(replacer, add);
     else for (const v of replacer as unknown[]) add(v);
+    propertyList = [...keys];
   }
 
   if (space instanceof Number) space = Number(space);
