@@ -4,7 +4,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
-import { byName, parseVersion, pickRange, type Library } from "./libraries.ts";
+import { byName, npmAlias, parseVersion, pickRange, type Library } from "./libraries.ts";
 import { COMPONENT, SCRIPT } from "./rewrite.ts";
 
 // peerDependencies stay: the package's users install the original.
@@ -57,6 +57,19 @@ export function scan(root: string): Project {
           continue;
         const library = byName.get(name);
         if (!library || typeof range !== "string") continue;
+        const alias = npmAlias(name, range);
+        if (alias) {
+          // The alias still owns imports below this manifest.
+          found.push({
+            library,
+            manifest,
+            field,
+            range,
+            from: "package.json",
+            reason: `${name} is an alias for ${alias}`,
+          });
+          continue;
+        }
         const dir = join(root, dirname(manifest));
         const linked = fromNodeModules(dir, name);
         const installed =
