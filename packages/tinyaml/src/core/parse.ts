@@ -335,10 +335,16 @@ function mark(exact?: boolean): Mark {
   if (repeats || yaml)
     buffer = (marked = marked?.[0] === src ? marked : [src, buffer, countLines(buffer)])[1];
   const at = pos < len || exact || !lenient ? pos : lines ? len : buffer.length;
+  let line = 0;
+  if (repeats || yaml) line = marked![2](at);
+  else {
+    // A single mark only needs the number of breaks, not a copy of every line.
+    for (let i = buffer.indexOf("\n"); i !== -1 && i < at; i = buffer.indexOf("\n", i + 1)) line++;
+  }
   return {
     buffer,
     position: at,
-    line: repeats || yaml ? marked![2](at) : buffer.slice(0, at).split("\n").length - 1,
+    line,
     column: at - (repeats || yaml ? marked![2](at, true) : buffer.lastIndexOf("\n", at - 1) + 1),
   };
 }

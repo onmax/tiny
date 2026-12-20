@@ -59,6 +59,16 @@ describe("parse", () => {
       );
   });
 
+  it("counts only line breaks before an error in a long document", () => {
+    const prefix = "# comment\r\n".repeat(10_000);
+    expect(() => parse(prefix + "x: [a, b")).toThrow(
+      expect.objectContaining({ line: 10_001, column: 9 }),
+    );
+    expect(() => parse(prefix + "x: 1\nx: 2\n# end\n")).toThrow(
+      expect.objectContaining({ line: 10_002, column: 1 }),
+    );
+  });
+
   it("splits documents", () => {
     expect(parseAll("a\n---\nb")).toEqual(["a", "b"]);
     expect(parse("")).toBeUndefined();
