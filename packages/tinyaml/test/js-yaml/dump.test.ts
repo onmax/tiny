@@ -93,6 +93,11 @@ describe("dump", () => {
     }
   });
 
+  it("folds at the last space in a run and keeps indented lines intact", () => {
+    const text = "one two  three four five\n  indented text to keep\n\nsix seven eight nine ten";
+    expect(dump(text, { lineWidth: 10 })).toBe(jsYaml.dump(text, { lineWidth: 10 }));
+  });
+
   it("writes output that loads back to the same value", () => {
     const next = mulberry32(7);
     for (let i = 0; i < 2000; i++) {
