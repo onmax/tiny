@@ -21,6 +21,11 @@ describe("jsonc-parser", () => {
     expect(ours.stripComments("1//x\n2", "*")).toBe(theirs.stripComments("1//x\n2", "*"));
   });
 
+  it("returns a primitive string for boxed text without comments", () => {
+    const text = Object('{"a": 1}');
+    expect(ours.stripComments(text)).toBe(theirs.stripComments(text));
+  });
+
   it("preserves comment line breaks and per-character replacement patterns", () => {
     for (const text of ['{"a": 1}', '"// literal"', "1//😀\n2", "\r\n/*a\rb\nc*/", "/*open"]) {
       for (const replacement of [undefined, " ", "xy", "$&", "$$", "$'"]) {
