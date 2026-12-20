@@ -260,6 +260,20 @@ describe("lockfiles", () => {
     expect(found(root)).toEqual([expect.objectContaining({ version: "5.0.0", from: "lockfile" })]);
   });
 
+  it("uses a nested project's lockfile before the repository lockfile", () => {
+    const root = project({
+      "package.json": { private: true },
+      "package-lock.json": { packages: { "node_modules/js-yaml": { version: "4.1.0" } } },
+      "demo/yarn.lock": '"js-yaml@npm:*":\n  version: 5.0.0\n',
+      "demo/app/package.json": { dependencies: { "js-yaml": "*" } },
+      "src/package.json": { dependencies: { "js-yaml": "*" } },
+    });
+    expect(found(root)).toEqual([
+      expect.objectContaining({ version: "5.0.0", target: "tinyaml/js-yaml-v5" }),
+      expect.objectContaining({ version: "4.1.0", target: "tinyaml/js-yaml" }),
+    ]);
+  });
+
   it("reads npm-shrinkwrap.json over package-lock.json, as npm does", () => {
     const lock = (version: string) => ({
       lockfileVersion: 3,

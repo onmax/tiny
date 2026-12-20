@@ -40,12 +40,14 @@ export function scan(root: string): Project {
     (file) => file === "package.json" || file.endsWith("/package.json"),
   );
   const files = listed.filter((file) => SCRIPT.test(file) || COMPONENT.test(file));
-  const lockfile = findLockfile(root);
-  const manager = detectManager(root, lockfile);
+  const rootManager = readJson(join(root, "package.json"))?.packageManager;
   const found: Found[] = [];
   for (const manifest of manifests) {
     const json = readJson(join(root, manifest));
     if (!json) continue;
+    const dir = join(root, dirname(manifest));
+    const lockfile = findLockfile(dir);
+    const manager = detectManager(json.packageManager ?? rootManager, lockfile);
     // A peer dependency alone stays, but still owns the imports below it.
     for (const field of [...FIELDS, "peerDependencies" as const]) {
       const deps = json[field];
@@ -61,7 +63,6 @@ export function scan(root: string): Project {
           continue;
         const library = byName.get(name);
         if (!library || typeof range !== "string") continue;
-        const dir = join(root, dirname(manifest));
         const linked = fromNodeModules(dir, name);
         const resolved =
           linked ?? (lockfile ? fromLockfile(lockfile, dir, name, range) : undefined);
@@ -192,15 +193,17 @@ export function findLockfile(root: string): string | undefined {
 export function packageManager(root: string): { name: PackageManager; dir: string } {
   const lockfile = findLockfile(root);
   return {
-    name: detectManager(root, lockfile) ?? "npm",
+    name: detectManager(readJson(join(root, "package.json"))?.packageManager, lockfile) ?? "npm",
     dir: lockfile ? dirname(lockfile) : root,
   };
 }
 
-function detectManager(root: string, lockfile: string | undefined): PackageManager | undefined {
+function detectManager(
+  declared: unknown,
+  lockfile: string | undefined,
+): PackageManager | undefined {
   if (lockfile)
     return LOCKFILES[lockfile.slice(dirname(lockfile).length + 1) as keyof typeof LOCKFILES];
-  const declared = readJson(join(root, "package.json"))?.packageManager;
   const name = typeof declared === "string" ? declared.split("@")[0] : undefined;
   if (name === "npm" || name === "pnpm" || name === "yarn" || name === "bun") return name;
 }
