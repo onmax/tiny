@@ -186,7 +186,8 @@ function withFormatting(text: string, edit: Edit, options: ModificationOptions):
     return [edit];
   }
   // apply the edit
-  let newText = applyEdit(text, edit);
+  let newText =
+    text.substring(0, edit.offset) + edit.content + text.substring(edit.offset + edit.length);
 
   // format the new text
   let begin = edit.offset;
@@ -208,9 +209,9 @@ function withFormatting(text: string, edit: Edit, options: ModificationOptions):
   );
 
   // apply the formatting edits and track the begin and end offsets of the changes
+  newText = applySortedEdits(newText, edits);
   for (let i = edits.length - 1; i >= 0; i--) {
     const edit = edits[i]!;
-    newText = applyEdit(newText, edit);
     begin = Math.min(begin, edit.offset);
     end = Math.max(end, edit.offset + edit.length);
     end += edit.content.length - edit.length;
@@ -220,8 +221,17 @@ function withFormatting(text: string, edit: Edit, options: ModificationOptions):
   return [{ offset: begin, length: editLength, content: newText.substring(begin, end) }];
 }
 
-export function applyEdit(text: string, edit: Edit): string {
-  return text.substring(0, edit.offset) + edit.content + text.substring(edit.offset + edit.length);
+// Offsets refer to the original text. Copy each untouched span just once.
+export function applySortedEdits(text: string, edits: Edit[]): string {
+  let end = text.length;
+  let result = "";
+  for (let i = edits.length - 1; i >= 0; i--) {
+    const { offset, length, content } = edits[i]!;
+    if (!(offset + length <= end)) throw new Error("Overlapping edit");
+    result = content + text.substring(offset + length, end) + result;
+    end = offset;
+  }
+  return text.substring(0, end) + result;
 }
 
 export function isWS(text: string, offset: number) {
