@@ -1,8 +1,13 @@
 import * as yaml from "yaml";
 import { describe, expect, it } from "vite-plus/test";
 import { stringify, type StringifyOptions } from "../../src/yaml/index.ts";
+import { LINEAR, slope } from "../fixtures.ts";
 
 describe("stringify", () => {
+  it("writes runs of blank lines inside a block scalar in linear time", () => {
+    expect(slope((n) => `a${"\n".repeat(n)}b`, stringify, 1_000)).toBeLessThan(LINEAR);
+  });
+
   it("keeps spaces and final newlines in double-quoted runs", () => {
     const options = {
       defaultStringType: "QUOTE_DOUBLE" as const,
