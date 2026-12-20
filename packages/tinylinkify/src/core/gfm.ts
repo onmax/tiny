@@ -180,10 +180,10 @@ export function find(value: string, www = true, email = true, first = false): Li
   };
   // What each kind of link needs somewhere in the text, so text without it
   // isn't searched for that kind.
-  const hasAt = value.includes("@");
+  const hasAddress = value.includes("@") && /[\w+.-]@/.test(value);
   const hasScheme = value.includes("://");
   const hasWww = www && /www\./i.test(value);
-  email &&= hasAt;
+  email &&= hasAddress;
 
   // micromark's step, at every position: an email that starts with a
   // letter, digit, `+`, `-`, `.` or `_` after none of those or `/`, then
@@ -237,8 +237,8 @@ export function find(value: string, www = true, email = true, first = false): Li
   // character.
   const needs = [
     hasScheme || hasWww,
-    hasAt && value.includes("xmpp:"),
-    hasAt && value.includes("mailto:"),
+    hasAddress && value.includes("xmpp:"),
+    hasAddress && value.includes("mailto:"),
     email,
   ];
   for (let s = 0; s < 4; s++) {

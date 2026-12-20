@@ -83,6 +83,8 @@ describe("find", () => {
 
   it("takes emails as GFM does, so @mentions aren't links", () => {
     expect(urls("hey @alice and @bob.smith")).toEqual([]);
+    for (const local of ["+", "-", ".", "_", "0"])
+      expect(texts(`@alice ${local}@a.b`)).toEqual([`${local}@a.b`]);
     expect(urls("hello@mail+xyz.example isn't valid, but hello+xyz@mail.example is.")).toEqual([
       "mailto:hello+xyz@mail.example",
     ]);
