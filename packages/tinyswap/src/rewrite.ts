@@ -97,27 +97,30 @@ function langOf(file: string): Lang {
   return "jsx";
 }
 
-// Inside expression attributes, comparisons don't end the opening tag.
-// Keep literal script and style boundaries visible across unmatched braces.
-const expressionToken = /[^{}<"'`]|"[^"]*"|'[^']*'|`[^`]*`|<(?!\/|(?:script|style)[\s/>])/.source;
-const expression = String.raw`\{(?:${expressionToken}|\{(?:${expressionToken})*\})*\}`;
-const attributesPattern = String.raw`(?:[^<>"'{]|"[^"]*"|'[^']*'|${expression})*`;
-
-// Consume tags, styles and template expressions as units so a literal "<!--"
-// inside them cannot hide the next script. Only paired script and style tags have a body.
-const componentParts = new RegExp(
-  [
-    /<!--(?:(?!<!--)[\s\S])*?-->/,
-    new RegExp(
-      String.raw`<(script|style)(?=[\s>])(${attributesPattern})(?<!\/)>([\s\S]*?)<\/\1\s*>`,
-    ),
-    new RegExp(`<[a-z]${attributesPattern}>`),
-    /\{(?:[^{}<]|<(?!\/|(?:script|style)[\s/>]))*\}/,
-  ]
-    .map((part) => part.source)
-    .join("|"),
-  "gi",
-);
+// Comparisons inside expression attributes don't delimit the opening tag.
+function openingTagEnd(code: string, start: number) {
+  let depth = 0;
+  let quote = "";
+  for (let i = start; i < code.length; i++) {
+    const char = code[i]!;
+    if (quote) {
+      if (depth && char === "\\") i++;
+      else if (char === quote) quote = "";
+    } else if (char === '"' || char === "'" || (depth && char === "`")) {
+      quote = char;
+    } else if (char === "{") {
+      depth++;
+    } else if (depth && char === "}") {
+      depth--;
+    } else if (!depth && char === ">") {
+      return i;
+    } else if (char === "<" && (!depth || /^<(?:\/|(?:script|style)[\s/>])/i.test(code.slice(i)))) {
+      // Recover at a script or style boundary after an unmatched brace.
+      break;
+    }
+  }
+  return -1;
+}
 
 // The <script> blocks of a .vue, .svelte or .astro file, and an .astro file's
 // frontmatter, which is TypeScript.
@@ -137,13 +140,27 @@ function scriptBlocks(code: string, file: string) {
       start = frontmatter[0].length;
     }
   }
-  for (const match of code.slice(start).matchAll(componentParts)) {
-    const [, tag, attributes = "", body] = match;
-    if (tag?.toLowerCase() !== "script" || body === undefined) continue;
+  const parts =
+    /<!--(?:(?!<!--)[\s\S])*?-->|\{(?:[^{}<]|<(?!\/|(?:script|style)[\s/>]))*\}|<((?:script|style)(?=[\s/>])|[a-z])/gi;
+  parts.lastIndex = start;
+  for (let match = parts.exec(code); match; match = parts.exec(code)) {
+    const tag = match[1]?.toLowerCase();
+    if (!tag) continue;
+    const end = openingTagEnd(code, parts.lastIndex);
+    if (end < 0) continue;
+    const attributes = code.slice(parts.lastIndex, end);
+    parts.lastIndex = end + 1;
+    if (attributes.endsWith("/") || (tag !== "script" && tag !== "style")) continue;
+    const close = tag === "script" ? /<\/script\s*>/gi : /<\/style\s*>/gi;
+    close.lastIndex = parts.lastIndex;
+    const closing = close.exec(code);
+    if (!closing) continue;
+    parts.lastIndex = close.lastIndex;
+    if (tag === "style") continue;
     const lang = /\blang=["']?(tsx?|ts|jsx)\b/.exec(attributes)?.[1] as Lang | undefined;
     blocks.push({
-      code: body,
-      offset: start + match.index + "<script>".length + attributes.length,
+      code: code.slice(end + 1, closing.index),
+      offset: end + 1,
       lang: lang ?? (file.endsWith(".astro") ? "ts" : "jsx"),
     });
   }

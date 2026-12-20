@@ -224,6 +224,14 @@ describe("components", () => {
     },
   );
 
+  it("keeps nested Astro attributes intact and rewrites only the live script", () => {
+    const prefix = `<div data-x={{ a: { b: "} <script>import 'js-yaml';</script>" } }}></div>`;
+    const open = `<script define:vars={{ config: { enabled: true } }}>`;
+    expect(migrate(prefix + open + "import 'js-yaml'</script>", "a.astro")).toBe(
+      prefix + open + "import 'tinyaml/js-yaml'</script>",
+    );
+  });
+
   it("skips self-closing Astro scripts with comparison attributes", () => {
     const code = `<script data-small={a < b} /><script>import 'js-yaml'</script>`;
     expect(migrate(code, "a.astro")).toBe(code.replace("'js-yaml'", "'tinyaml/js-yaml'"));
