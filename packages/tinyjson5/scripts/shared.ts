@@ -62,3 +62,25 @@ export function seeded(seed: number): () => number {
     return seed / 0x7fffffff;
   };
 }
+
+export function textFuzzer(
+  seed: number,
+  { maxEdits = 3, insertBelow = 0.45, deleteBelow = 0.7 } = {},
+) {
+  const next = seeded(seed);
+  const int = (n: number) => Math.floor(next() * n);
+  const pick = <T>(list: readonly T[]) => list[int(list.length)]!;
+
+  function mutate(text: string, pieces: readonly string[]): string {
+    for (let edits = 1 + int(maxEdits); edits > 0; edits--) {
+      const at = int(text.length + 1);
+      const r = next();
+      if (r < insertBelow) text = text.slice(0, at) + pick(pieces) + text.slice(at);
+      else if (r < deleteBelow) text = text.slice(0, at) + text.slice(at + 1 + int(3));
+      else text = text.slice(0, at) + pick(pieces) + text.slice(at + 1);
+    }
+    return text;
+  }
+
+  return { next, int, pick, mutate };
+}

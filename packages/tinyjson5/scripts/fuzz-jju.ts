@@ -11,7 +11,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import * as ours from "../src/jju/index.ts";
 import { numbers } from "./engines.ts";
-import { corpus, seeded } from "./shared.ts";
+import { corpus, seeded, textFuzzer } from "./shared.ts";
 import { generator } from "./values.ts";
 
 type Api = typeof ours;
@@ -19,9 +19,7 @@ const require = createRequire(import.meta.url);
 const theirs = require("jju") as Api;
 const yaml = require("js-yaml-v3");
 const [iterations = 2000, seed = 1] = numbers();
-const next = seeded(seed);
-const pick = <T>(list: readonly T[]) => list[Math.floor(next() * list.length)]!;
-const int = (n: number) => Math.floor(next() * n);
+const { next, pick, mutate } = textFuzzer(seed);
 
 // The schema jju's portable tests load their file with.
 const schema = yaml.Schema.create([
@@ -164,15 +162,7 @@ let calls = 0;
 let differences = 0;
 const examples: string[] = [];
 for (let i = 0; i < seeds.length + iterations; i++) {
-  let text = i < seeds.length ? seeds[i]! : pick(seeds);
-  if (i >= seeds.length)
-    for (let edits = 1 + int(3); edits > 0; edits--) {
-      const at = int(text.length + 1);
-      const r = next();
-      if (r < 0.45) text = text.slice(0, at) + pick(pieces) + text.slice(at);
-      else if (r < 0.7) text = text.slice(0, at) + text.slice(at + 1 + int(3));
-      else text = text.slice(0, at) + pick(pieces) + text.slice(at + 1);
-    }
+  const text = i < seeds.length ? seeds[i]! : mutate(pick(seeds), pieces);
   inputs++;
   const parseOptions = options();
   const stringifyOptions = writeOptions();
