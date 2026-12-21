@@ -61,15 +61,17 @@ type StringType = "BLOCK_FOLDED" | "BLOCK_LITERAL" | "PLAIN" | "QUOTE_DOUBLE" | 
 
 // A scalar has `value`, an alias `source`, a collection `seq` or `map`.
 // Like yaml's nodes, it converts to a string for `a.key < b.key` comparisons.
+// Primitives without anchors stay unboxed in `seq` and flat `[k, v, ...]` `map`
+// arrays unless a custom `sortMapEntries` callback needs `Pair` nodes.
 class Node {
   declare source?: string;
   declare value?: unknown;
-  declare seq?: Node[];
-  declare map?: Pair[];
+  declare seq?: unknown[];
+  declare map?: unknown[];
   declare anchor?: string | undefined;
   declare flow?: boolean;
-  constructor(init: Partial<Node>) {
-    Object.assign(this, init);
+  constructor(init?: Partial<Node>) {
+    if (init) Object.assign(this, init);
   }
   toString(): string {
     return keyText(this);
@@ -92,7 +94,15 @@ interface Context {
   compat: Tag[] | undefined;
   implicitKey?: boolean;
   indentAtStart?: number;
+  tagNames: Set<string>;
+  hasMerge: boolean;
+  plainTests: RegExp[];
+  hasNewline: boolean;
+  anchorLine: boolean;
+  isFlowOut: boolean;
 }
+
+const SIMPLE_PLAIN = /^[A-Za-z_][A-Za-z0-9_./@-]*$/;
 
 // yaml's defaults that aren't false or null, which an unset option reads the
 // same as. fold() has its own for minContentWidth.
@@ -109,12 +119,15 @@ const DEFAULTS = {
   verifyAliasOrder: true,
 };
 
-const isCollection = (node: Node) => !!(node.seq ?? node.map);
+const isCollection = (node: unknown): node is Node =>
+  node instanceof Node && !!(node.seq ?? node.map);
+const isScalarItem = (node: unknown): boolean => !(node instanceof Node) || "value" in node;
+const asNode = (item: unknown): Node => (item instanceof Node ? item : new Node({ value: item }));
 
 interface Builder {
   keepUndefined: boolean;
   replacer: Replacer | undefined;
-  sort: ((a: Pair, b: Pair) => number) | null;
+  sort: boolean | ((a: Pair, b: Pair) => number);
   prefix: string;
   /** The YAML 1.1 schema writes Dates as timestamps. */
   dates: boolean;
@@ -125,16 +138,33 @@ interface Builder {
   aliases: number;
 }
 
-function createNode(value: any, b: Builder): Node {
+function createNode(value: any, b: Builder): unknown {
+  if (value === null || typeof value !== "object") {
+    return value === undefined && b.nulls ? null : value;
+  }
   if (
     value instanceof String ||
     value instanceof Number ||
     value instanceof Boolean ||
     value instanceof BigInt
   )
-    value = value.valueOf();
-  const node = new Node({});
-  if (b.sources && value && typeof value === "object") {
+    return value.valueOf();
+  if (b.dates && value instanceof Date) {
+    if (!b.sources) return value;
+    const previous = b.sources.get(value);
+    if (previous) {
+      previous.anchor ||= `${b.prefix}${++b.aliases}`;
+      const alias = new Node();
+      alias.source = previous.anchor;
+      return alias;
+    }
+    const node = new Node();
+    node.value = value;
+    b.sources.set(value, node);
+    return node;
+  }
+  const node = new Node();
+  if (b.sources) {
     const previous = b.sources.get(value);
     if (previous) {
       previous.anchor ||= `${b.prefix}${++b.aliases}`;
@@ -143,49 +173,69 @@ function createNode(value: any, b: Builder): Node {
     }
     b.sources.set(value, node);
   }
-  const scalar =
-    value == null ||
-    ["string", "number", "bigint", "boolean"].includes(typeof value) ||
-    (b.dates && value instanceof Date);
-  if (scalar) node.value = value === undefined && b.nulls ? null : value;
-  else {
-    if (typeof value.toJSON === "function") value = value.toJSON();
-    if (!value || typeof value !== "object") node.value = value;
-    else if (!(value instanceof Map) && Symbol.iterator in value) {
-      node.seq = [];
-      let i = 0;
-      for (let item of value) {
-        if (typeof b.replacer === "function")
-          item = b.replacer.call(value, value instanceof Set ? item : String(i++), item);
-        node.seq.push(createNode(item, b));
+  if (typeof value.toJSON === "function") value = value.toJSON();
+  if (!value || typeof value !== "object") {
+    node.value = value;
+  } else if (!(value instanceof Map) && Symbol.iterator in value) {
+    const seq: unknown[] = [];
+    node.seq = seq;
+    let i = 0;
+    for (let item of value) {
+      if (typeof b.replacer === "function")
+        item = b.replacer.call(value, value instanceof Set ? item : String(i++), item);
+      seq.push(createNode(item, b));
+    }
+  } else {
+    const map: unknown[] = [];
+    node.map = map;
+    const isJsMap = value instanceof Map;
+    const keys = isJsMap ? value.keys() : Object.keys(value);
+    for (const key of keys) {
+      const entry = isJsMap ? value.get(key) : value[key];
+      const item = typeof b.replacer === "function" ? b.replacer.call(value, key, entry) : entry;
+      if (Array.isArray(b.replacer) && !b.replacer.includes(key as string)) continue;
+      if (item !== undefined || b.keepUndefined) map.push(createNode(key, b), createNode(item, b));
+    }
+    if (b.sort) {
+      const pairs: [unknown, unknown][] = [];
+      for (let i = 0; i < map.length; i += 2) pairs.push([map[i], map[i + 1]]);
+      const cmp = b.sort;
+      pairs.sort(
+        typeof cmp === "function"
+          ? (a, c) =>
+              cmp(
+                { key: asNode(a[0]), value: asNode(a[1]) },
+                { key: asNode(c[0]), value: asNode(c[1]) },
+              )
+          : (a, c) => {
+              const x = typeof a[0] === "string" ? a[0] : keyText(a[0]);
+              const y = typeof c[0] === "string" ? c[0] : keyText(c[0]);
+              return x < y ? -1 : x > y ? 1 : 0;
+            },
+      );
+      for (let i = 0; i < pairs.length; i++) {
+        map[i * 2] = pairs[i]![0];
+        map[i * 2 + 1] = pairs[i]![1];
       }
-    } else {
-      node.map = [];
-      for (const key of value instanceof Map ? value.keys() : Object.keys(value)) {
-        const entry = value instanceof Map ? value.get(key) : value[key];
-        const item = typeof b.replacer === "function" ? b.replacer.call(value, key, entry) : entry;
-        if (Array.isArray(b.replacer) && !b.replacer.includes(key as string)) continue;
-        if (item !== undefined || b.keepUndefined)
-          node.map.push({ key: createNode(key, b), value: createNode(item, b) });
-      }
-      if (b.sort) node.map.sort(b.sort);
     }
   }
   return node;
 }
 
 // What yaml's `a.key < b.key` compares: a node's string form.
-function keyText(node: Node): string {
-  const plain = (n: Node): unknown =>
-    n.source !== undefined
-      ? { source: n.source }
-      : n.seq
-        ? n.seq.map(plain)
-        : n.map
-          ? Object.fromEntries(n.map.map((p) => [keyText(p.key), plain(p.value)]))
-          : typeof n.value === "bigint"
-            ? Number(n.value)
-            : n.value;
+function keyText(node: unknown): string {
+  const plain = (n: unknown): unknown => {
+    if (!(n instanceof Node)) return typeof n === "bigint" ? Number(n) : n;
+    if (n.source !== undefined) return { source: n.source };
+    if (n.seq) return n.seq.map(plain);
+    if (n.map) {
+      const obj: Record<string, unknown> = {};
+      for (let i = 0; i < n.map.length; i += 2) obj[keyText(n.map[i])] = plain(n.map[i + 1]);
+      return obj;
+    }
+    return typeof n.value === "bigint" ? Number(n.value) : n.value;
+  };
+  if (!(node instanceof Node)) return String(node);
   return node.source !== undefined
     ? `*${node.source}`
     : "value" in node
@@ -198,16 +248,7 @@ function builder(options: StringifyOptions, tags: Tag[], replacer?: Replacer): B
   return {
     keepUndefined: options.keepUndefined ?? false,
     replacer,
-    sort:
-      typeof sort === "function"
-        ? sort
-        : sort === true
-          ? (a, b) => {
-              const x = keyText(a.key);
-              const y = keyText(b.key);
-              return x < y ? -1 : x > y ? 1 : 0;
-            }
-          : null,
+    sort: typeof sort === "function" ? sort : sort === true,
     prefix: options.anchorPrefix || "a",
     dates: tags.includes(timestamp),
     nulls: tags.some((t) => t.tag === `${Y}null`),
@@ -219,6 +260,13 @@ function builder(options: StringifyOptions, tags: Tag[], replacer?: Replacer): B
 function context(options: StringifyOptions, tags: Tag[], compat?: Tag[]): Context {
   const opt: Context["options"] = { ...DEFAULTS, ...options.toStringDefaults, ...options } as never;
   const style = opt.collectionStyle;
+  const tagNames = new Set<string>();
+  const plainTests: RegExp[] = [];
+  for (const t of tags) {
+    tagNames.add(t.tag);
+    if (t.default && t.tag !== STR && t.test) plainTests.push(t.test);
+  }
+  for (const t of compat ?? []) if (t.default && t.tag !== STR && t.test) plainTests.push(t.test);
   return {
     anchors: new Set(),
     indent: "",
@@ -227,6 +275,12 @@ function context(options: StringifyOptions, tags: Tag[], compat?: Tag[]): Contex
     options: opt,
     tags,
     compat,
+    tagNames,
+    hasMerge: tags.includes(merge),
+    plainTests,
+    hasNewline: false,
+    anchorLine: false,
+    isFlowOut: false,
   };
 }
 
@@ -237,117 +291,158 @@ function checkAnchor(anchor: string): void {
     );
 }
 
-function write(node: Node, ctx: Context): string {
-  if (node.source !== undefined) {
-    const src = `*${node.source}`;
-    checkAnchor(node.source);
-    if (ctx.options.verifyAliasOrder && !ctx.anchors.has(node.source))
-      throw new Error(`Unresolved alias (the anchor must be set before the alias): ${node.source}`);
+function writeScalarValue(value: any, ctx: Context): string {
+  const type = typeof value;
+  const tag =
+    value == null
+      ? "null"
+      : type === "string"
+        ? "str"
+        : type === "boolean"
+          ? "bool"
+          : type === "bigint" || Number.isInteger(value)
+            ? "int"
+            : type === "number"
+              ? "float"
+              : value instanceof Date
+                ? "timestamp"
+                : "";
+  if (!ctx.tagNames.has(Y + tag))
+    throw new Error(
+      `Tag not resolved for ${value?.constructor?.name ?? (value === null ? "null" : typeof value)} value`,
+    );
+  let str: string;
+  // With merge keys on, "<<" is the merge key's own tag, written plain.
+  if (value === "<<" && ctx.hasMerge) str = value;
+  // The JSON schema writes every scalar as JSON.
+  else if (ctx.tagNames.has(""))
+    str = tag === "int" ? String(value) : JSON.stringify(value ?? null);
+  else if (value instanceof Date) str = value.toISOString().replace(/(T00:00:00)?\.000Z$/, "");
+  else if (tag === "str") str = stringifyString(value, ctx);
+  else if (tag === "null") str = ctx.options.nullStr;
+  else if (tag === "bool") str = value ? ctx.options.trueStr : ctx.options.falseStr;
+  else if (type === "bigint") str = String(value);
+  else if (!isFinite(value)) str = isNaN(value) ? ".nan" : value < 0 ? "-.inf" : ".inf";
+  else str = Object.is(value, -0) ? "-0" : JSON.stringify(value);
+  ctx.hasNewline = typeof str === "string" && str.includes("\n");
+  return str;
+}
+
+function write(item: unknown, ctx: Context): string {
+  ctx.anchorLine = false;
+  if (!(item instanceof Node)) return writeScalarValue(item, ctx);
+  if (item.source !== undefined) {
+    const src = `*${item.source}`;
+    checkAnchor(item.source);
+    if (ctx.options.verifyAliasOrder && !ctx.anchors.has(item.source))
+      throw new Error(`Unresolved alias (the anchor must be set before the alias): ${item.source}`);
+    ctx.hasNewline = false;
+    ctx.isFlowOut = false;
     return ctx.implicitKey ? `${src} ` : src;
   }
   let props = "";
-  if (node.anchor) {
-    checkAnchor(node.anchor);
-    ctx.anchors.add(node.anchor);
-    props = `&${node.anchor}`;
+  if (item.anchor) {
+    checkAnchor(item.anchor);
+    ctx.anchors.add(item.anchor);
+    props = `&${item.anchor}`;
     ctx.indentAtStart = (ctx.indentAtStart ?? 0) + props.length + 1;
   }
-  let str: string;
-  if (isCollection(node)) str = collection(node, ctx);
-  else {
-    // Any scalar; `tag` below tells which, and each branch uses it as that.
-    const value = node.value as any;
-    const type = typeof value;
-    const tag =
-      value == null
-        ? "null"
-        : type === "string"
-          ? "str"
-          : type === "boolean"
-            ? "bool"
-            : type === "bigint" || Number.isInteger(value)
-              ? "int"
-              : type === "number"
-                ? "float"
-                : value instanceof Date
-                  ? "timestamp"
-                  : "";
-    const name = Y + tag;
-    if (!ctx.tags.some((t) => t.tag === name))
-      throw new Error(
-        `Tag not resolved for ${value?.constructor?.name ?? (value === null ? "null" : typeof value)} value`,
-      );
-    // With merge keys on, "<<" is the merge key's own tag, written plain.
-    if (value === "<<" && ctx.tags.includes(merge)) str = value;
-    // The JSON schema writes every scalar as JSON.
-    else if (ctx.tags.some((t) => t.tag === ""))
-      str = tag === "int" ? String(value) : JSON.stringify(value ?? null);
-    else if (value instanceof Date) str = value.toISOString().replace(/(T00:00:00)?\.000Z$/, "");
-    else if (tag === "str") str = stringifyString(value, ctx);
-    else if (tag === "null") str = ctx.options.nullStr;
-    else if (tag === "bool") str = value ? ctx.options.trueStr : ctx.options.falseStr;
-    else if (type === "bigint") str = String(value);
-    else if (!isFinite(value)) str = isNaN(value) ? ".nan" : value < 0 ? "-.inf" : ".inf";
-    else str = Object.is(value, -0) ? "-0" : JSON.stringify(value);
-  }
+  const coll = !!(item.seq ?? item.map);
+  const str = coll ? collection(item, ctx) : writeScalarValue(item.value, ctx);
   if (!props) return str;
-  return "value" in node || str[0] === "{" || str[0] === "["
-    ? `${props} ${str}`
-    : `${props}\n${ctx.indent}${str}`;
+  if (!coll || ctx.isFlowOut) return `${props} ${str}`;
+  ctx.hasNewline = true;
+  ctx.anchorLine = true;
+  return `${props}\n${ctx.indent}${str}`;
 }
 
 function collection(node: Node, ctx: Context): string {
-  const items = (node.seq ?? node.map)!;
   const isMap = !node.seq;
+  const items = (node.seq ?? node.map)!;
+  const len = isMap ? items.length >> 1 : items.length;
   const [start, end] = isMap ? "{}" : "[]";
-  if (!items.length) return start! + end!;
+  if (!len) {
+    ctx.hasNewline = false;
+    ctx.isFlowOut = true;
+    return start! + end!;
+  }
   const flow = ctx.inFlow ?? node.flow;
   const { indent, indentStep, options } = ctx;
-  const itemCtx: Context = {
-    ...ctx,
-    indent: indent + (isMap ? "" : "  ") + (flow ? indentStep : ""),
-    inFlow: flow ? true : ctx.inFlow,
-  };
-  let width = 2;
-  let newline = false;
-  const lines = items.map((it, i) => {
-    let text = isMap ? stringifyPair(it as Pair, itemCtx) : write(it as Node, itemCtx);
-    if (!flow) return (isMap ? "" : "- ") + text;
-    newline ||= text.includes("\n");
-    if (i < items.length - 1) text += ",";
-    else if (
-      options.trailingComma &&
-      (newline || (options.lineWidth > 0 && width + text.length + 2 > options.lineWidth))
-    ) {
-      newline = true;
-      text += ",";
+  const prevInFlow = ctx.inFlow;
+  const prevIndentAtStart = ctx.indentAtStart;
+  ctx.indent = indent + (isMap ? "" : "  ") + (flow ? indentStep : "");
+  if (flow) ctx.inFlow = true;
+  let out: string;
+  if (!flow) {
+    const sep = `\n${indent}`;
+    let body = "";
+    let anyNl = len > 1;
+    for (let i = 0; i < len; i++) {
+      const text = isMap
+        ? stringifyPair(items[i * 2], items[i * 2 + 1], ctx)
+        : write(items[i], ctx);
+      anyNl ||= ctx.hasNewline;
+      if (i > 0) body += sep;
+      body += isMap ? text : `- ${text}`;
     }
-    width += text.length + 2;
-    return text;
-  });
-  if (!flow) return lines.join(`\n${indent}`);
-  if (!newline && !(options.lineWidth > 0 && width > options.lineWidth)) {
-    const pad = options.flowCollectionPadding ? " " : "";
-    return `${start}${pad}${lines.join(" ")}${pad}${end}`;
+    ctx.hasNewline = anyNl;
+    ctx.isFlowOut = false;
+    out = body;
+  } else {
+    let width = 2;
+    let newline = false;
+    const lines: string[] = [];
+    for (let i = 0; i < len; i++) {
+      let text = isMap ? stringifyPair(items[i * 2], items[i * 2 + 1], ctx) : write(items[i], ctx);
+      newline ||= ctx.hasNewline;
+      if (i < len - 1) text += ",";
+      else if (
+        options.trailingComma &&
+        (newline || (options.lineWidth > 0 && width + text.length + 2 > options.lineWidth))
+      ) {
+        newline = true;
+        text += ",";
+      }
+      width += text.length + 2;
+      lines.push(text);
+    }
+    if (!newline && !(options.lineWidth > 0 && width > options.lineWidth)) {
+      const pad = options.flowCollectionPadding ? " " : "";
+      ctx.hasNewline = false;
+      out = `${start}${pad}${lines.join(" ")}${pad}${end}`;
+    } else {
+      let body = start!;
+      const linePrefix = `\n${indentStep}${indent}`;
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i]!;
+        body += line ? linePrefix + line : "\n";
+      }
+      ctx.hasNewline = true;
+      out = `${body}\n${indent}${end}`;
+    }
+    ctx.isFlowOut = true;
   }
-  return (
-    start +
-    lines.map((line) => (line ? `\n${indentStep}${indent}${line}` : "\n")).join("") +
-    `\n${indent}${end}`
-  );
+  ctx.indent = indent;
+  ctx.inFlow = prevInFlow;
+  ctx.indentAtStart = prevIndentAtStart;
+  return out;
 }
 
-function stringifyPair({ key, value }: Pair, parent: Context): string {
+function stringifyPair(key: unknown, value: unknown, ctx: Context): string {
   const {
     indent,
     indentStep,
     options: { indentSeq, simpleKeys },
-  } = parent;
+  } = ctx;
   if (simpleKeys && isCollection(key))
     throw new Error("With simple keys, collection cannot be used as a key value");
-  let explicitKey = !simpleKeys && !("value" in key);
-  const ctx: Context = { ...parent, implicitKey: !explicitKey, indent: indent + indentStep };
+  const prevImplicitKey = ctx.implicitKey;
+  const prevIndentAtStart = ctx.indentAtStart;
+  let explicitKey = !simpleKeys && !isScalarItem(key);
+  ctx.implicitKey = !explicitKey;
+  ctx.indent = indent + indentStep;
   let str = write(key, ctx);
+  const keyHasNewline = ctx.hasNewline;
   if (!explicitKey && !ctx.inFlow && str.length > 1024) {
     if (simpleKeys)
       throw new Error(
@@ -357,12 +452,13 @@ function stringifyPair({ key, value }: Pair, parent: Context): string {
   }
   str = explicitKey ? `? ${str}\n${indent}:` : `${str}:`;
   ctx.implicitKey = false;
-  if (!explicitKey && "value" in value) ctx.indentAtStart = str.length + 1;
+  if (!explicitKey && isScalarItem(value)) ctx.indentAtStart = str.length + 1;
   if (
     !indentSeq &&
     indentStep.length >= 2 &&
     !ctx.inFlow &&
     !explicitKey &&
+    value instanceof Node &&
     value.seq &&
     !value.flow &&
     !value.anchor
@@ -373,8 +469,14 @@ function stringifyPair({ key, value }: Pair, parent: Context): string {
   if (!explicitKey && isCollection(value)) {
     const flow = ctx.inFlow ?? value.flow ?? (value.seq ?? value.map)!.length === 0;
     // An anchor on a line of its own stays after the key.
-    if ((!flow || valueStr.includes("\n")) && !/^&[^ \n]*\n/.test(valueStr)) ws = `\n${ctx.indent}`;
+    if ((!flow || ctx.hasNewline) && !ctx.anchorLine) ws = `\n${ctx.indent}`;
   } else if (valueStr === "" || valueStr[0] === "\n") ws = "";
+  const hasNl = explicitKey || keyHasNewline || ctx.hasNewline || ws.charCodeAt(0) === 10;
+  ctx.indent = indent;
+  ctx.implicitKey = prevImplicitKey;
+  ctx.indentAtStart = prevIndentAtStart;
+  ctx.hasNewline = hasNl;
+  ctx.anchorLine = false;
   return str + ws + valueStr;
 }
 
@@ -497,7 +599,12 @@ function blockString(value: string, ctx: Context, force?: boolean): string {
 }
 
 function plainString(value: string, ctx: Context): string {
-  const { implicitKey, indent, indentStep, inFlow } = ctx;
+  const { implicitKey, indent, indentStep, inFlow, plainTests } = ctx;
+  if (SIMPLE_PLAIN.test(value)) {
+    for (let i = 0; i < plainTests.length; i++)
+      if (plainTests[i]!.test(value)) return quoted(value, ctx);
+    return value;
+  }
   const multiline = value.includes("\n");
   if ((implicitKey && multiline) || (inFlow && /[[\]{},]/.test(value))) return quoted(value, ctx);
   // Leading or trailing white space, an indicator, or a sequence that would
@@ -513,8 +620,8 @@ function plainString(value: string, ctx: Context): string {
   }
   const str = multiline ? value.replace(/\n+/g, `$&\n${indent}`) : value;
   // Strings that would be read back as something else, like `true` or `42`.
-  const test = (t: Tag) => t.default && t.tag !== STR && t.test?.test(str);
-  if (ctx.tags.some(test) || ctx.compat?.some(test)) return quoted(value, ctx);
+  for (let i = 0; i < plainTests.length; i++)
+    if (plainTests[i]!.test(str)) return quoted(value, ctx);
   return implicitKey ? str : fold(str, indent, FOLD_FLOW, ctx);
 }
 
@@ -681,7 +788,7 @@ export function stringify(
     if (strings.length) fn = fn.concat(strings);
   }
   const b = builder(opt, tags, fn);
-  let node = new Node({ value: null });
+  let node: unknown = null;
   if (value !== undefined) {
     if (typeof fn === "function") value = fn.call({ "": value }, "", value);
     node = createNode(value, b);
@@ -694,6 +801,11 @@ export function stringify(
   const ctx = context(opt, tags, compat);
   const body = write(node, ctx);
   // yaml reads the first character even of a scalar an option left undefined.
-  const gap = "|>".includes(body[0]!) ? " " : "\n";
+  const gap =
+    ctx.options.directives === true || !isCollection(node)
+      ? "|>".includes(body[0]!)
+        ? " "
+        : "\n"
+      : "\n";
   return `${ctx.options.directives === true ? `---${gap}` : ""}${body}\n`;
 }

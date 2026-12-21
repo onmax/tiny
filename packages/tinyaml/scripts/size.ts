@@ -37,11 +37,11 @@ const entries: [string, string][] = [
 // one on purpose, and say why in the commit.
 const BUDGET: Record<string, number> = {
   tinyaml: 8120,
-  "tinyaml/js-yaml": 12135,
-  "tinyaml/js-yaml-v5": 16695,
-  "tinyaml/yaml": 17560,
+  "tinyaml/js-yaml": 12395,
+  "tinyaml/js-yaml-v5": 17135,
+  "tinyaml/yaml": 18095,
   "tinyaml/yamljs": 8435,
-  "tinyaml/std": 11140,
+  "tinyaml/std": 11360,
 };
 
 // Code that only some modes' parsers have, as it reads once minified. Each
