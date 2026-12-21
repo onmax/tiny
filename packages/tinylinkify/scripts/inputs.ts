@@ -1,15 +1,13 @@
 // The inputs and setups the linkify-it fuzzers share: seeds, the pieces that
 // edit them, and instances set up the same way on each side.
 import { changed } from "./originals.ts";
-import { attempt, benchSamples, fixtureLines } from "./shared.ts";
+import { attempt, benchSamples, fixtureLines, randomEdits } from "./shared.ts";
 
 export type Linkify = any;
 export type Make = (options?: unknown, more?: unknown) => Linkify;
 
 /** The random number source the edits draw from; scripts set its seed. */
 export const rng = { next: Math.random };
-export const pick = <T>(list: readonly T[]): T => list[Math.floor(rng.next() * list.length)]!;
-export const int = (n: number): number => Math.floor(rng.next() * n);
 
 // Instances set up the same way on each side: [name, setup].
 const twitter = (make: Make) =>
@@ -199,29 +197,7 @@ export const pieces = [
   ...changed,
 ];
 
-export function mutate(text: string): string {
-  const edits = 1 + int(4);
-  for (let i = 0; i < edits; i++) {
-    const at = int(text.length + 1);
-    switch (int(5)) {
-      case 0:
-      case 1:
-        text = text.slice(0, at) + pick(pieces) + text.slice(at);
-        break;
-      case 2:
-        text = text.slice(0, at) + text.slice(at + 1 + int(4));
-        break;
-      case 3:
-        text = text.slice(0, at) + pick(pieces) + text.slice(at + 1 + int(3));
-        break;
-      default: {
-        const from = int(text.length);
-        text = text.slice(0, at) + text.slice(from, from + int(12)) + text.slice(at);
-      }
-    }
-  }
-  return text;
-}
+export const { int, pick, mutate } = randomEdits(() => rng.next(), pieces);
 
 // What a match result is, field by field, in key order.
 export const shape = (m: Record<string, unknown> | null) =>

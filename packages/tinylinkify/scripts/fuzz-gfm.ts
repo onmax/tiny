@@ -12,12 +12,10 @@ import { readdirSync, readFileSync } from "node:fs";
 import LinkifyIt from "../src/gfm/index.ts";
 import { find, test } from "../src/index.ts";
 import { autolinks } from "./remark.ts";
-import { benchSamples, count, seeded, show } from "./shared.ts";
+import { benchSamples, count, randomEdits, seeded, show } from "./shared.ts";
 
 const iterations = count(2, 20000);
 const next = seeded(count(3, 1));
-const pick = <T>(list: readonly T[]) => list[Math.floor(next() * list.length)]!;
-const int = (n: number) => Math.floor(next() * n);
 
 const SUITES = [
   "test/suites/micromark-extension-gfm-autolink-literal-2.1.0/fixtures",
@@ -122,29 +120,7 @@ const pieces = [
   "?q=(x)",
 ];
 
-function mutate(text: string): string {
-  const edits = 1 + int(4);
-  for (let i = 0; i < edits; i++) {
-    const at = int(text.length + 1);
-    switch (int(5)) {
-      case 0:
-      case 1:
-        text = text.slice(0, at) + pick(pieces) + text.slice(at);
-        break;
-      case 2:
-        text = text.slice(0, at) + text.slice(at + 1 + int(4));
-        break;
-      case 3:
-        text = text.slice(0, at) + pick(pieces) + text.slice(at + 1 + int(3));
-        break;
-      default: {
-        const from = int(text.length);
-        text = text.slice(0, at) + text.slice(from, from + int(12)) + text.slice(at);
-      }
-    }
-  }
-  return text;
-}
+const { pick, mutate } = randomEdits(next, pieces);
 
 // A single line with nothing to trim at either end: what remark keeps of a paragraph.
 const plain = (text: string) =>
