@@ -168,6 +168,17 @@ describe("find", () => {
     expect(texts('"www._"www.example.com')).toEqual(["www.example.com"]);
   });
 
+  it("preserves link precedence when email, scheme and www candidates overlap", () => {
+    expect(texts("www.foo@bar.com www.foo@bar foo@bar@baz.com http:// http://a.com")).toEqual([
+      "www.foo@bar.com",
+      "www.foo@bar",
+      "bar@baz.com",
+      "http://a.com",
+    ]);
+    expect(texts("http://http://a.com")).toEqual(["http://http://a.com"]);
+    expect(texts("www.a.com/x@y.z awww.b.com")).toEqual(["www.a.com/x@y.z"]);
+  });
+
   it("runs in linear time on long runs of trailing punctuation", () => {
     const start = performance.now();
     find(`www.a.com/${".".repeat(200_000)}x ${"(".repeat(100_000)}`);

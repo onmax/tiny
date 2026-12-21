@@ -26,11 +26,11 @@ const WHITESPACE = /\s/;
 const alpha = (c: number) => (c | 32) >= 97 && (c | 32) <= 122;
 const alnum = (c: number) => alpha(c) || (c >= 48 && c <= 57);
 const atext = (c: number) => alnum(c) || c === 43 || c === 45 || c === 46 || c === 95;
-// A space, a tab or a line ending.
-const space = (c: number) => c === 32 || c === 9 || c === 10 || c === 13;
-const whitespace = (c: number) => c > -1 && WHITESPACE.test(String.fromCharCode(c));
-const punctuation = (c: number) => c > -1 && PUNCTUATION.test(String.fromCharCode(c));
-const end = (c: number) => c < 0 || space(c) || whitespace(c);
+const whitespace = (c: number) =>
+  c < 128 ? c === 32 || (c >= 9 && c <= 13) : WHITESPACE.test(String.fromCharCode(c));
+const punctuation = (c: number) =>
+  c < 128 ? c > 32 && c < 127 && !alnum(c) : PUNCTUATION.test(String.fromCharCode(c));
+const end = (c: number) => c < 0 || whitespace(c);
 
 // Trailing punctuation, which leaves a link when nothing but an end follows.
 // `&` is one too when it starts a character reference, and `]` when an end,
@@ -38,11 +38,13 @@ const end = (c: number) => c < 0 || space(c) || whitespace(c);
 const TRAIL = new Set([33, 34, 39, 41, 42, 44, 46, 58, 59, 63, 95, 126]);
 // What a path checks for a trail at: those, `&`, `<` and `]`.
 const PATH_TRAIL = new Set([...TRAIL, 38, 60, 93]);
+// What may come before a `www.` link in micromark: start of text, space, or `(*_[]~`.
+const WWW_PREV = new Set([-1, 9, 10, 13, 32, 40, 42, 91, 93, 95, 126]);
 
 // The text being read. Nothing here calls out, so one at a time is enough.
 let text = "";
 let n = 0;
-const at = (i: number) => (i < n ? text.charCodeAt(i) : -1);
+const at = (i: number) => (i >= 0 && i < n ? text.charCodeAt(i) : -1);
 
 // Where the last trail that wasn't one stopped: a trail checked from before
 // it, in the same domain or path, stops there too.
@@ -125,9 +127,11 @@ function protocol(i: number): [string, number] | undefined {
   )
     return;
   const c = at((j += 3));
-  const host = c < 32 || c === 127 || space(c) || whitespace(c) || punctuation(c) ? -1 : domain(j);
+  const host = c < 32 || c === 127 || whitespace(c) || punctuation(c) ? -1 : domain(j);
   return host < 0 ? undefined : [`${scheme}:`, path(host)];
 }
+
+const WWW = /www\./gi;
 
 // mdast-util-gfm-autolink-literal's searches, in its order.
 const URL = /(?<![\da-z])(https?:\/\/|www(?=\.))([\w-]*\.[\w\-.]*)/gi;
@@ -182,50 +186,76 @@ export function find(value: string, www = true, email = true, first = false): Li
   // isn't searched for that kind.
   const hasAddress = value.includes("@") && /[\w+.-]@/.test(value);
   const hasScheme = value.includes("://");
-  const hasWww = www && /www\./i.test(value);
+  WWW.lastIndex = 0;
+  const hasWww = www && WWW.test(value);
   email &&= hasAddress;
 
-  // micromark's step, at every position: an email that starts with a
-  // letter, digit, `+`, `-`, `.` or `_` after none of those or `/`, then
-  // `http(s)://` at an `h` not after a letter, or `www.` at a `w` at the
-  // start or after whitespace, `(`, `*`, `_`, `[`, `]` or `~`.
-  for (let i = 0; (email || hasScheme || hasWww) && i < n;) {
-    const c = at(i);
-    const previous = i ? at(i - 1) : -1;
-    let stop = -1;
-    if (email && atext(c) && !atext(previous) && previous !== 47) {
-      let j = i;
-      while (atext(at(j))) j++;
-      if (at(j) === 64) {
-        let data = false;
-        let dot = false;
-        for (let d = at(++j); ; d = at(++j)) {
-          if (d === 46 && alnum(at(j + 1))) dot = true;
-          else if (d === 45 || d === 95 || alnum(d)) data = true;
-          else break;
-        }
-        if (data && dot && alpha(at(j - 1))) add("mailto:", i, (stop = j), "mailto:");
+  // micromark's step, jumping between candidate positions: an email before `@`,
+  // `http(s)://` before `://`, or `www.` after whitespace or `(*_[]~`.
+  let emailAt = -1;
+  const nextEmail = (from: number): number => {
+    for (let k = value.indexOf("@", from); k >= 0; k = value.indexOf("@", k + 1)) {
+      let s = k;
+      while (s > from && atext(at(s - 1))) s--;
+      if (s < k && !atext(at(s - 1)) && at(s - 1) !== 47) {
+        emailAt = k;
+        return s;
       }
     }
-    if (stop < 0 && hasScheme && (c | 32) === 104 && !alpha(previous)) {
+    return n;
+  };
+  const nextScheme = (from: number): number => {
+    for (let k = value.indexOf("://", from + 4); k >= 0; k = value.indexOf("://", k + 3)) {
+      const s = (at(k - 1) | 32) === 115 ? k - 5 : k - 4;
+      if (s >= from && (at(s) | 32) === 104 && !alpha(at(s - 1))) return s;
+    }
+    return n;
+  };
+  const nextWww = (from: number): number => {
+    WWW.lastIndex = from;
+    for (let m; (m = WWW.exec(value));) {
+      if (m.index + 4 >= n) break;
+      if (WWW_PREV.has(at(m.index - 1))) return m.index;
+    }
+    return n;
+  };
+
+  let emailPos = email ? nextEmail(0) : n;
+  let schemePos = hasScheme ? nextScheme(0) : n;
+  let wwwPos = hasWww ? nextWww(0) : n;
+  for (;;) {
+    const i = Math.min(emailPos, schemePos, wwwPos);
+    if (i >= n) break;
+    let stop = -1;
+    if (emailPos === i) {
+      let j = emailAt;
+      let data = false;
+      let dot = false;
+      for (let d = at(++j); ; d = at(++j)) {
+        if (d === 46 && alnum(at(j + 1))) dot = true;
+        else if (d === 45 || d === 95 || alnum(d)) data = true;
+        else break;
+      }
+      if (data && dot && alpha(at(j - 1))) add("mailto:", i, (stop = j), "mailto:");
+    }
+    if (stop < 0 && schemePos === i) {
       const found = protocol(i);
       if (found) add(found[0], i, (stop = found[1]));
     }
-    if (
-      stop < 0 &&
-      hasWww &&
-      (c | 32) === 119 &&
-      (at(i + 1) | 32) === 119 &&
-      (at(i + 2) | 32) === 119 &&
-      at(i + 3) === 46 &&
-      i + 4 < n &&
-      (previous < 0 || space(previous) || [40, 42, 95, 91, 93, 126].includes(previous))
-    ) {
+    if (stop < 0 && wwwPos === i) {
       const host = domain(i);
       if (host >= 0) add("", i, (stop = path(host)), "http://");
     }
     if (first && stop >= 0) break;
-    i = stop < 0 ? i + 1 : stop;
+    if (stop >= 0) {
+      if (emailPos < stop) emailPos = nextEmail(stop);
+      if (schemePos < stop) schemePos = nextScheme(stop);
+      if (wwwPos < stop) wwwPos = nextWww(stop);
+    } else {
+      if (emailPos === i) emailPos = nextEmail(emailAt + 1);
+      if (schemePos === i) schemePos = nextScheme(i + 1);
+      if (wwwPos === i) wwwPos = nextWww(i + 1);
+    }
   }
 
   text = "";
@@ -241,16 +271,31 @@ export function find(value: string, www = true, email = true, first = false): Li
     hasAddress && value.includes("mailto:"),
     email,
   ];
+  const needles = ["://", "xmpp:", "mailto:", "@"];
   for (let s = 0; s < 4; s++) {
     const search = s ? SEARCHES[s]! : www ? URL : HTTP;
     if (!needs[s]) continue;
     // Existing links are in order. Matches appended during this pass only
     // delimit gaps for the next search.
     const count = links.length;
+    const needle = needles[s]!;
+    let nextNeedle = !s && !hasScheme ? n : -1;
+    let nextWwwGap = !s && hasWww ? -1 : n;
     for (let gap = 0; gap <= count; gap++) {
       const start = gap ? links[gap - 1]!.lastIndex : 0;
       const stop = gap < count ? links[gap]!.index : n;
       if (start === stop) continue;
+      if (nextNeedle < start) {
+        const k = value.indexOf(needle, start);
+        nextNeedle = k < 0 ? n : k;
+      }
+      if (nextWwwGap < start) {
+        WWW.lastIndex = start;
+        const m = WWW.exec(value);
+        nextWwwGap = m ? m.index : n;
+      }
+      if (nextNeedle >= n && nextWwwGap >= n) break;
+      if (nextNeedle >= stop && nextWwwGap >= stop) continue;
       const run = value.slice(start, stop);
       search.lastIndex = 0;
       for (let m; (m = search.exec(run));) {
