@@ -44,6 +44,17 @@ describe("detection", () => {
     ]);
   });
 
+  it("ignores invalid npm lockfile entries", () => {
+    const root = project({
+      "package.json": { dependencies: { ini: "^2.0.0" } },
+      "package-lock.json": {
+        packages: { "node_modules/ini": { version: 3 } },
+        dependencies: { ini: { name: false, version: "3.0.0" } },
+      },
+    });
+    expect(found(root)[0]).toMatchObject({ from: "package.json", target: "tinyini/ini-v2" });
+  });
+
   it("takes the installed version first, then the lockfile's, then the range's", () => {
     const root = project({
       "package.json": {
