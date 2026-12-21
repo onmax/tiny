@@ -331,9 +331,6 @@ importers:
       comment-json:
         specifier: 4.6.2
         version: 4.6.2
-      comment-json-v5:
-        specifier: npm:comment-json@5.0.0
-        version: comment-json@5.0.0
       esbuild:
         specifier: ^0.28.2
         version: 0.28.2
@@ -4398,10 +4395,6 @@ packages:
 
   comment-json@4.6.2:
     resolution: {integrity: sha512-R2rze/hDX30uul4NZoIZ76ImSJLFxn/1/ZxtKC1L77y2X1k+yYu1joKbAtMA2Fg3hZrTOiw0I5mwVMo0cf250w==}
-    engines: {node: '>= 6'}
-
-  comment-json@5.0.0:
-    resolution: {integrity: sha512-uiqLcOiVDJtBP8WGkZHEP+FZIhTzP1dxvn59EfoYUi9gqupjrBWVQkO2atDrbnKPwLeotFYDsuNb26uBMqB+hw==}
     engines: {node: '>= 6'}
 
   compatx@0.2.0:
@@ -10573,11 +10566,6 @@ snapshots:
   commander@7.2.0: {}
 
   comment-json@4.6.2:
-    dependencies:
-      array-timsort: 1.0.3
-      esprima: 4.0.1
-
-  comment-json@5.0.0:
     dependencies:
       array-timsort: 1.0.3
       esprima: 4.0.1
