@@ -200,9 +200,9 @@ function parseBlock(
     !mod.importMetas.length &&
     !code.includes("require") &&
     !code.includes("\\u") &&
-    !/\b(?:vi|jest)\s*\./.test(code) &&
-    !/\bexport\b[^{};]*\{\s*\}/.test(code) &&
-    !(isTs && (/\bimport\s*\(/.test(code) || /\bdeclare\s+module\b/.test(code)))
+    !/\b(?:vi|jest)\b/.test(code) &&
+    !/\bexport\s*(?:type\s*)?(?:\/|\{\s*[}/])/.test(code) &&
+    !(isTs && /\b(?:import\s*[(/]|declare\b)/.test(code))
   ) {
     const importStarts = new Set<number>();
     for (const imp of mod.staticImports) {
@@ -370,6 +370,7 @@ function walk(node: unknown, visit: (node: Node) => void) {
   if (Array.isArray(node)) {
     for (let i = 0; i < node.length; i++) walk(node[i], visit);
   } else if (node && typeof node === "object") {
+    // SAFETY: Oxc objects are visited as nodes only after checking their string type tag.
     const record = node as Node;
     if (typeof record.type === "string") visit(record);
     for (const key in record) {

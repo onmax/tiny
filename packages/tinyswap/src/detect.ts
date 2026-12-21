@@ -255,13 +255,7 @@ function detectManager(
 
 type CachedLockfile =
   | { kind: "pnpm"; lines: string[]; importers: Map<string, number> | null }
-  | {
-      kind: "npm";
-      json: {
-        packages?: Record<string, Resolution>;
-        dependencies?: Record<string, Resolution>;
-      };
-    }
+  | { kind: "npm"; json: unknown }
   | { kind: "yarn"; versions: Map<string, string> }
   | { kind: "bun"; text: string };
 
@@ -300,13 +294,8 @@ function loadLockfile(
   } else if (file === "bun.lock") {
     parsed = { kind: "bun", text };
   } else {
-    parsed = {
-      kind: "npm",
-      json: JSON.parse(text) as {
-        packages?: Record<string, Resolution>;
-        dependencies?: Record<string, Resolution>;
-      },
-    };
+    const json: unknown = JSON.parse(text);
+    parsed = { kind: "npm", json };
   }
   cache.set(lockfile, parsed);
   return parsed;
@@ -390,22 +379,28 @@ export function fromPnpm(text: string, importer: string, name: string): string |
 // file version as none.
 const cleanVersion = (text: string) => /^['"]?(\d+\.\d+\.\d+[^('"\s]*)/.exec(text)?.[1];
 
-function lookupNpm(
-  json: {
-    packages?: Record<string, Resolution>;
-    dependencies?: Record<string, Resolution>;
-  },
-  importer: string,
-  name: string,
-): Resolution | undefined {
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function npmResolution(entries: unknown, key: string): Resolution | undefined {
+  if (!isRecord(entries)) return;
+  const entry = entries[key];
+  if (!isRecord(entry) || typeof entry.version !== "string") return;
+  if (entry.name !== undefined && typeof entry.name !== "string") return;
+  return { name: entry.name, version: entry.version };
+}
+
+function lookupNpm(json: unknown, importer: string, name: string): Resolution | undefined {
+  if (!isRecord(json)) return;
   // The nearest node_modules above the importer that has it, as Node looks.
   const dirs = importer ? importer.split("/") : [];
   for (let depth = dirs.length; depth >= 0; depth--) {
     const prefix = dirs.slice(0, depth).join("/");
-    const pkg = json.packages?.[`${prefix ? `${prefix}/` : ""}node_modules/${name}`];
+    const pkg = npmResolution(json.packages, `${prefix ? `${prefix}/` : ""}node_modules/${name}`);
     if (pkg?.version) return pkg;
   }
-  return json.dependencies?.[name];
+  return npmResolution(json.dependencies, name);
 }
 
 function indexYarn(text: string): Map<string, string> {

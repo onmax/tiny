@@ -12,6 +12,16 @@ function migrate(code: string, file = "file.ts") {
 
 describe("rewriting", () => {
   it.each([
+    'vi?.mock("js-yaml")',
+    'jest /* note */ .mock("js-yaml")',
+    'type T = typeof import /* note */ ("js-yaml")',
+    'export { /* note */ } from "js-yaml"',
+  ])("rewrites both a static import and %s", (reference) => {
+    const code = `import yaml from "js-yaml"; ${reference}`;
+    expect(migrate(code)).toBe(code.replaceAll("js-yaml", "tinyaml/js-yaml"));
+  });
+
+  it.each([
     ["import", `import yaml from "js-yaml";`, `import yaml from "tinyaml/js-yaml";`],
     [
       "named import",
