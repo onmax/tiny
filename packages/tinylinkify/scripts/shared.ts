@@ -22,6 +22,37 @@ export function seeded(seed: number): () => number {
   };
 }
 
+export function randomEdits(next: () => number, pieces: readonly string[]) {
+  const int = (n: number) => Math.floor(next() * n);
+  const pick = <T>(list: readonly T[]): T => list[int(list.length)]!;
+
+  function mutate(text: string): string {
+    const edits = 1 + int(4);
+    for (let i = 0; i < edits; i++) {
+      const at = int(text.length + 1);
+      switch (int(5)) {
+        case 0:
+        case 1:
+          text = text.slice(0, at) + pick(pieces) + text.slice(at);
+          break;
+        case 2:
+          text = text.slice(0, at) + text.slice(at + 1 + int(4));
+          break;
+        case 3:
+          text = text.slice(0, at) + pick(pieces) + text.slice(at + 1 + int(3));
+          break;
+        default: {
+          const from = int(text.length);
+          text = text.slice(0, at) + text.slice(from, from + int(12)) + text.slice(at);
+        }
+      }
+    }
+    return text;
+  }
+
+  return { int, pick, mutate };
+}
+
 /** The number in argument `index` of the command line, or `fallback`. */
 export const count = (index: number, fallback: number): number =>
   Number(process.argv[index] ?? fallback) || fallback;
