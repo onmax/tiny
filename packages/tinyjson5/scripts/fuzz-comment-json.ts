@@ -11,15 +11,13 @@ import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import * as ours from "../src/comment-json/index.ts";
 import { numbers } from "./engines.ts";
-import { attempt, corpus, seeded } from "./shared.ts";
+import { attempt, corpus, seeded, textFuzzer } from "./shared.ts";
 import { generator } from "./values.ts";
 
 type Api = typeof import("comment-json");
 const theirs = createRequire(import.meta.url)("comment-json") as Api;
 const [iterations = 2000, seed = 1] = numbers();
-const next = seeded(seed);
-const pick = <T>(list: readonly T[]) => list[Math.floor(next() * list.length)]!;
-const int = (n: number) => Math.floor(next() * n);
+const { next, pick, mutate } = textFuzzer(seed);
 
 const strings = readdirSync("test/comment-json")
   .filter((f) => f.endsWith(".js"))
@@ -198,15 +196,7 @@ let calls = 0;
 let differences = 0;
 const examples: string[] = [];
 for (let i = 0; i < seeds.length + iterations; i++) {
-  let text = i < seeds.length ? seeds[i]! : pick(seeds);
-  if (i >= seeds.length)
-    for (let edits = 1 + int(3); edits > 0; edits--) {
-      const at = int(text.length + 1);
-      const r = next();
-      if (r < 0.45) text = text.slice(0, at) + pick(pieces) + text.slice(at);
-      else if (r < 0.7) text = text.slice(0, at) + text.slice(at + 1 + int(3));
-      else text = text.slice(0, at) + pick(pieces) + text.slice(at + 1);
-    }
+  const text = i < seeds.length ? seeds[i]! : mutate(pick(seeds), pieces);
   inputs++;
   for (const [name, check] of checks(text)) {
     calls++;

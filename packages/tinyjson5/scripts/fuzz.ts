@@ -9,15 +9,14 @@ import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 import { generator } from "./values.ts";
 import { engineFromArgs, numbers } from "./engines.ts";
-import { attempt, corpus, same, seeded, testInputs, type Outcome } from "./shared.ts";
+import { attempt, corpus, same, seeded, testInputs, textFuzzer, type Outcome } from "./shared.ts";
 
 // The seeds are json5 2.2.3's output whatever the engine, so every engine
 // sees the same inputs.
 const json5 = createRequire(import.meta.url)("json5") as typeof import("../src/json5/index.ts");
 const engine = await engineFromArgs();
 const [iterations = 20000, seed = 1] = numbers();
-const next = seeded(seed);
-const pick = <T>(list: T[]) => list[Math.floor(next() * list.length)]!;
+const { next, pick, mutate } = textFuzzer(seed, { insertBelow: 0.4 });
 
 // Seeds: the corpus, json5's test inputs, 200 documents json5 writes for
 // random values, with every indent and quote style and a few comments, and
@@ -153,15 +152,7 @@ const valueDiffs = new Map<string, string>();
 const errorDiffs = new Map<string, string>();
 const inputs = [...seeds];
 for (let i = 0; i < iterations; i++) {
-  let input = pick(seeds);
-  for (let edits = 1 + Math.floor(next() * 3); edits > 0; edits--) {
-    const at = Math.floor(next() * (input.length + 1));
-    const r = next();
-    if (r < 0.4) input = input.slice(0, at) + pick(pieces) + input.slice(at);
-    else if (r < 0.7) input = input.slice(0, at) + input.slice(at + 1 + Math.floor(next() * 3));
-    else input = input.slice(0, at) + pick(pieces) + input.slice(at + 1);
-  }
-  inputs.push(input);
+  inputs.push(mutate(pick(seeds), pieces));
 }
 
 const show = (r: Outcome) =>

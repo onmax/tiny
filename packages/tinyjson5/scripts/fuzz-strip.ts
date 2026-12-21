@@ -7,7 +7,7 @@
 // Usage: node scripts/fuzz-strip.ts [iterations] [seed] [v2|v3|v5]
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { attempt, corpus, seeded } from "./shared.ts";
+import { attempt, corpus, seeded, textFuzzer } from "./shared.ts";
 import { generator } from "./values.ts";
 import { numbers } from "./engines.ts";
 
@@ -48,8 +48,7 @@ const engine = VERSIONS[version]!;
 const theirs = await engine.theirs();
 const ours = await engine.ours();
 const [iterations = 20000, seed = 1] = numbers();
-const next = seeded(seed);
-const pick = <T>(list: T[]) => list[Math.floor(next() * list.length)]!;
+const { pick, mutate } = textFuzzer(seed, { maxEdits: 4, insertBelow: 0.5, deleteBelow: 0.75 });
 
 const seeds = [
   ...corpus().map(({ file }) => readFileSync(file, "utf8")),
@@ -124,16 +123,9 @@ const compare = (input: unknown, options: unknown) => {
 };
 
 for (let i = 0; i < seeds.length + iterations; i++) {
-  let input = pick(seeds);
-  if (i >= seeds.length)
-    for (let edits = 1 + Math.floor(next() * 4); edits > 0; edits--) {
-      const at = Math.floor(next() * (input.length + 1));
-      const r = next();
-      if (r < 0.5) input = input.slice(0, at) + pick(pieces) + input.slice(at);
-      else if (r < 0.75) input = input.slice(0, at) + input.slice(at + 1 + Math.floor(next() * 3));
-      else input = input.slice(0, at) + pick(pieces) + input.slice(at + 1);
-    }
-  else input = seeds[i]!;
+  // Draw even for unmodified seeds to keep earlier runs reproducible.
+  const sampled = pick(seeds);
+  const input = i < seeds.length ? seeds[i]! : mutate(sampled, pieces);
   for (const options of engine.options) compare(input, options);
 }
 for (const input of [null, undefined, 5, {}, ["/", "/"], new String("//a\n1"), true])
