@@ -3,14 +3,9 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
-import * as p from "@clack/prompts";
-import { createTwoFilesPatch } from "diff";
-import pc from "picocolors";
-import { detect } from "readerly/detect";
-import { canPrompt } from "readerly/prompt";
-import { gitChanges, packageManager, scan, type Found } from "./detect.ts";
-import { byName, type Tiny } from "./libraries.ts";
-import { apply, plan, type Plan } from "./migrate.ts";
+import type { Found } from "./detect.ts";
+import type { Tiny } from "./libraries.ts";
+import type { Plan } from "./migrate.ts";
 
 const USAGE = `Usage: tinyswap [dir] [options]
 
@@ -53,6 +48,13 @@ if (positionals.length > 1) {
   process.exit(2);
 }
 
+const [p, { default: pc }, { gitChanges, packageManager, scan }, { byName }] = await Promise.all([
+  import("@clack/prompts"),
+  import("picocolors"),
+  import("./detect.ts"),
+  import("./libraries.ts"),
+]);
+
 const root = resolve(positionals[0] ?? ".");
 const dryRun = values["dry-run"] ?? false;
 const yes = values.yes ?? false;
@@ -72,10 +74,16 @@ if (!existsSync(resolve(root, "package.json"))) fail(`${root} has no package.jso
 for (const name of only ?? [])
   if (!byName.has(name))
     fail(`--only: tinyswap doesn't migrate ${name}. It knows ${[...byName.keys()].join(", ")}.`);
-if (!yes && !dryRun && !canPrompt(detect({ stderr: process.stdout })))
-  fail(
-    "No terminal to ask in. Pass --yes to migrate everything found, or --dry-run to see the changes.",
-  );
+if (!yes && !dryRun) {
+  const [{ detect }, { canPrompt }] = await Promise.all([
+    import("readerly/detect"),
+    import("readerly/prompt"),
+  ]);
+  if (!canPrompt(detect({ stderr: process.stdout })))
+    fail(
+      "No terminal to ask in. Pass --yes to migrate everything found, or --dry-run to see the changes.",
+    );
+}
 
 // Checked before any question, so nobody answers them only to be refused.
 const changes = gitChanges(root);
@@ -131,6 +139,8 @@ if (!yes && !dryRun && !only) {
   names = picked as string[];
 }
 
+const { apply, plan } = await import("./migrate.ts");
+
 spin.start("Finding imports");
 const result = plan(project, names, ranges());
 spin.stop(
@@ -147,8 +157,9 @@ if (!result.edits.length && !result.manifests.length) {
 }
 
 if (dryRun) {
+  const { createTwoFilesPatch } = await import("diff");
   for (const edit of [...result.edits, ...result.manifests])
-    printDiff(edit.file, edit.before, edit.after);
+    printDiff(createTwoFilesPatch, edit.file, edit.before, edit.after);
   p.outro("Dry run: nothing was written.");
   process.exit(0);
 }
@@ -223,7 +234,12 @@ function summarize({ edits, manifests, skipped }: Plan) {
     );
 }
 
-function printDiff(file: string, before: string, after: string) {
+function printDiff(
+  createTwoFilesPatch: typeof import("diff").createTwoFilesPatch,
+  file: string,
+  before: string,
+  after: string,
+) {
   const patch = createTwoFilesPatch(`a/${file}`, `b/${file}`, before, after, undefined, undefined, {
     context: 3,
   });

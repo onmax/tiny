@@ -190,6 +190,67 @@ function parseBlock(
     return { error: `${error.message}${where}` };
   }
   const found = new Map<number, Specifier>();
+  const isTs = lang === "ts" || lang === "tsx" || lang === "dts";
+  const mod = result.module;
+  // When a file has no dynamic imports, import.meta, require(), test mocks,
+  // TS import() types, empty re-exports, or unicode-escaped identifiers, Oxc's
+  // module record already holds every specifier without deserializing the AST.
+  if (
+    !mod.dynamicImports.length &&
+    !mod.importMetas.length &&
+    !code.includes("require") &&
+    !code.includes("\\u") &&
+    !/\b(?:vi|jest)\s*\./.test(code) &&
+    !/\bexport\b[^{};]*\{\s*\}/.test(code) &&
+    !(isTs && (/\bimport\s*\(/.test(code) || /\bdeclare\s+module\b/.test(code)))
+  ) {
+    const importStarts = new Set<number>();
+    for (const imp of mod.staticImports) {
+      const req = imp.moduleRequest;
+      importStarts.add(req.start);
+      const names: string[] = [];
+      for (const entry of imp.entries) {
+        if (entry.isType) continue;
+        if (entry.importName.kind === "Default") names.push("default");
+        else if (entry.importName.kind === "Name" && entry.importName.name !== null)
+          names.push(entry.importName.name);
+      }
+      const existing = found.get(req.start);
+      if (existing) existing.names.push(...names);
+      else
+        found.set(req.start, {
+          value: req.value,
+          start: offset + req.start + 1,
+          end: offset + req.end - 1,
+          line: 1,
+          kind: "import",
+          names,
+        });
+    }
+    for (const exp of mod.staticExports) {
+      for (const entry of exp.entries) {
+        const req = entry.moduleRequest;
+        if (!req || importStarts.has(req.start)) continue;
+        const star = entry.importName.kind === "AllButDefault" || entry.importName.kind === "All";
+        const name =
+          !star && !entry.isType && entry.importName.kind === "Name" ? entry.importName.name : null;
+        const existing = found.get(req.start);
+        if (existing) {
+          if (name !== null) existing.names.push(name);
+        } else {
+          found.set(req.start, {
+            value: req.value,
+            start: offset + req.start + 1,
+            end: offset + req.end - 1,
+            line: 1,
+            kind: star ? "other" : "import",
+            names: name !== null ? [name] : [],
+          });
+        }
+      }
+    }
+    return { specifiers: [...found.values()].sort((a, b) => a.start - b.start) };
+  }
   const add = (node: unknown, kind: Specifier["kind"], names: string[] = []) => {
     const literal = stringLiteral(node);
     if (!literal) return;
@@ -306,11 +367,15 @@ const nameOf = (node: unknown) => {
 type Node = { type: string; [key: string]: unknown };
 
 function walk(node: unknown, visit: (node: Node) => void) {
-  if (Array.isArray(node)) for (const child of node) walk(child, visit);
-  else if (node && typeof node === "object") {
-    if (typeof (node as Node).type === "string") visit(node as Node);
-    for (const value of Object.values(node))
+  if (Array.isArray(node)) {
+    for (let i = 0; i < node.length; i++) walk(node[i], visit);
+  } else if (node && typeof node === "object") {
+    const record = node as Node;
+    if (typeof record.type === "string") visit(record);
+    for (const key in record) {
+      const value = record[key];
       if (value && typeof value === "object") walk(value, visit);
+    }
   }
 }
 

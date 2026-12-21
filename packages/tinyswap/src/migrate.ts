@@ -49,8 +49,26 @@ export interface Plan {
  * range each tiny package is added with.
  */
 export function plan(project: Project, names: string[], ranges: Record<Tiny, string>): Plan {
+  const nameSet = new Set(names);
   // A declaration with no drop-in still decides which imports are its own.
-  const declared = project.found.filter((found) => names.includes(found.library.name));
+  const declared = project.found.filter((found) => nameSet.has(found.library.name));
+  const declaredByName = new Map<
+    string,
+    { items: { found: Found; dir: string }[]; uniform?: Found }
+  >();
+  for (const found of declared) {
+    const name = found.library.name;
+    let group = declaredByName.get(name);
+    if (!group) {
+      group = { items: [] };
+      declaredByName.set(name, group);
+    }
+    group.items.push({ found, dir: dirname(found.manifest) });
+  }
+  for (const group of declaredByName.values()) {
+    const first = group.items[0]!.found;
+    if (group.items.every((item) => item.found.target === first.target)) group.uniform = first;
+  }
   const picked = declared.filter((found) => found.target);
   const pickedNames = new Set(picked.map(({ library }) => library.name));
   const edits: Edit[] = [];
@@ -63,14 +81,15 @@ export function plan(project: Project, names: string[], ranges: Record<Tiny, str
   for (const file of project.files) {
     const before = readFileSync(join(project.root, file), "utf8");
     // Escapes can spell a library without its name appearing in the source.
-    const mentioned = picked.filter(
-      ({ library }) => before.includes(library.name) || before.includes("\\"),
-    );
+    const hasBackslash = before.includes("\\");
+    const mentioned = hasBackslash
+      ? picked
+      : picked.filter(({ library }) => before.includes(library.name));
     if (!mentioned.length) continue;
     // An original the file may import without tinyswap reading it stays,
     // everywhere if no one package.json owns its imports.
     const keep = ({ library, manifest }: Found) => {
-      const owner = ownerOf(declared, library.name, file);
+      const owner = ownerOf(declaredByName, library.name, file);
       blocked.add(`${owner?.manifest ?? manifest}\0${library.name}`);
     };
     const result = findSpecifiers(before, file);
@@ -95,15 +114,19 @@ export function plan(project: Project, names: string[], ranges: Record<Tiny, str
         for (const found of picked) if (found.library.name === name) keep(found);
       }
     }
-    const decisions = new Map<Specifier, { target?: string; reason?: string }>();
+    const decisions = new Map<
+      Specifier,
+      { library: string; owner?: Found; target?: string; reason?: string }
+    >();
     const mocked = new Set<string>();
     const staying = new Set<string>();
     for (const specifier of result.specifiers) {
       const match = libraryOf(specifier.value);
-      if (!match || !names.includes(match.library.name)) continue;
+      if (!match || !nameSet.has(match.library.name)) continue;
       const name = match.library.name;
-      const decision = decide(specifier, match, ownerOf(declared, name, file));
-      decisions.set(specifier, decision);
+      const owner = ownerOf(declaredByName, name, file);
+      const decision = decide(specifier, match, owner);
+      decisions.set(specifier, { library: name, owner, ...decision });
       if (specifier.kind === "mock") mocked.add(name);
       if (decision.reason) staying.add(name);
     }
@@ -112,8 +135,7 @@ export function plan(project: Project, names: string[], ranges: Record<Tiny, str
       const decision = decisions.get(specifier);
       if (!decision) return undefined;
       const { value, line } = specifier;
-      const library = libraryOf(value)!.library.name;
-      const owner = ownerOf(declared, library, file);
+      const { library, owner } = decision;
       // If an import stays, its mock and the other imports it stands in for stay too.
       if (decision.reason || (mocked.has(library) && staying.has(library))) {
         const reason =
@@ -192,16 +214,19 @@ const runs = (command: string, bin: string) =>
 
 // The dependency an import resolves to: the one in the nearest package.json
 // above the file, or the only drop-in every package.json picks.
-function ownerOf(picked: Found[], name: string, file: string): Found | undefined {
-  const candidates = picked.filter((found) => found.library.name === name);
+function ownerOf(
+  byName: Map<string, { items: { found: Found; dir: string }[]; uniform?: Found }>,
+  name: string,
+  file: string,
+): Found | undefined {
+  const group = byName.get(name);
+  if (!group) return undefined;
   let best: Found | undefined;
-  for (const found of candidates) {
-    const dir = dirname(found.manifest);
+  for (const { found, dir } of group.items) {
     if (dir !== "." && !file.startsWith(`${dir}/`)) continue;
     if (!best || found.manifest.length > best.manifest.length) best = found;
   }
-  if (best) return best;
-  return new Set(candidates.map((found) => found.target)).size === 1 ? candidates[0] : undefined;
+  return best ?? group.uniform;
 }
 
 // A dependency field outranks the ones after it: a drop-in that replaces a

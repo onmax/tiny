@@ -41,12 +41,15 @@ export function scan(root: string): Project {
   );
   const files = listed.filter((file) => SCRIPT.test(file) || COMPONENT.test(file));
   const rootManager = readJson(join(root, "package.json"))?.packageManager;
+  const lockfileByDir = new Map<string, string | undefined>();
+  const lockfileCache = new Map<string, CachedLockfile | null>();
+  const nodeModulesCache = new Map<string, { name?: string; version: string } | null>();
   const found: Found[] = [];
   for (const manifest of manifests) {
     const json = readJson(join(root, manifest));
     if (!json) continue;
     const dir = join(root, dirname(manifest));
-    const lockfile = findLockfile(dir);
+    const lockfile = cachedLockfilePath(dir, lockfileByDir);
     const manager = detectManager(json.packageManager ?? rootManager, lockfile);
     // A peer dependency alone stays, but still owns the imports below it.
     for (const field of [...FIELDS, "peerDependencies" as const]) {
@@ -63,9 +66,10 @@ export function scan(root: string): Project {
           continue;
         const library = byName.get(name);
         if (!library || typeof range !== "string") continue;
-        const linked = fromNodeModules(dir, name);
+        const linked = fromNodeModules(dir, name, nodeModulesCache);
         const resolved =
-          linked ?? (lockfile ? fromLockfile(lockfile, dir, name, range) : undefined);
+          linked ??
+          (lockfile ? fromLockfile(lockfile, dir, name, range, lockfileCache) : undefined);
         // In npm, even a numeric alias names a package. Installed copies can be stale.
         const installedName =
           manager === "npm" || (linked?.inherited && manager !== "yarn")
@@ -156,17 +160,58 @@ interface Resolution {
 }
 
 // The package Node would load from `dir`.
-function fromNodeModules(dir: string, name: string) {
+function fromNodeModules(
+  dir: string,
+  name: string,
+  cache: Map<string, { name?: string; version: string } | null>,
+) {
   for (let at = dir; ; at = dirname(at)) {
-    const json = readJson(join(at, "node_modules", name, "package.json"));
-    if (typeof json?.version === "string")
+    const key = `${at}\0${name}`;
+    let entry = cache.get(key);
+    if (entry === undefined) {
+      const json = readJson(join(at, "node_modules", name, "package.json"));
+      entry =
+        typeof json?.version === "string"
+          ? {
+              name: typeof json.name === "string" ? json.name : undefined,
+              version: json.version,
+            }
+          : null;
+      cache.set(key, entry);
+    }
+    if (entry)
       return {
-        name: typeof json.name === "string" ? json.name : undefined,
-        version: json.version,
+        name: entry.name,
+        version: entry.version,
         inherited: at !== dir,
       };
     if (dirname(at) === at) return undefined;
   }
+}
+
+function cachedLockfilePath(
+  dir: string,
+  cache: Map<string, string | undefined>,
+): string | undefined {
+  if (cache.has(dir)) return cache.get(dir);
+  const visited: string[] = [];
+  let found: string | undefined;
+  for (let at = dir; ; at = dirname(at)) {
+    if (cache.has(at)) {
+      found = cache.get(at);
+      break;
+    }
+    visited.push(at);
+    for (const name of Object.keys(LOCKFILES)) {
+      if (existsSync(join(at, name))) {
+        found = join(at, name);
+        break;
+      }
+    }
+    if (found || dirname(at) === at || existsSync(join(at, ".git"))) break;
+  }
+  for (const at of visited) cache.set(at, found);
+  return found;
 }
 
 // In the order a package manager reads them: npm prefers its shrinkwrap.
@@ -208,41 +253,97 @@ function detectManager(
   if (name === "npm" || name === "pnpm" || name === "yarn" || name === "bun") return name;
 }
 
+type CachedLockfile =
+  | { kind: "pnpm"; lines: string[]; importers: Map<string, number> | null }
+  | {
+      kind: "npm";
+      json: {
+        packages?: Record<string, Resolution>;
+        dependencies?: Record<string, Resolution>;
+      };
+    }
+  | { kind: "yarn"; versions: Map<string, string> }
+  | { kind: "bun"; text: string };
+
+function loadLockfile(
+  lockfile: string,
+  cache: Map<string, CachedLockfile | null>,
+): CachedLockfile | null {
+  if (cache.has(lockfile)) return cache.get(lockfile)!;
+  const file = lockfile.slice(dirname(lockfile).length + 1);
+  if (file === "bun.lockb" || !statSync(lockfile).isFile()) {
+    cache.set(lockfile, null);
+    return null;
+  }
+  const text = readFileSync(lockfile, "utf8");
+  let parsed: CachedLockfile;
+  if (file === "pnpm-lock.yaml") {
+    const lines = text.split(/\r?\n/);
+    const importersLine = lines.indexOf("importers:");
+    let importers: Map<string, number> | null = null;
+    if (importersLine !== -1) {
+      importers = new Map();
+      for (let i = importersLine + 1; i < lines.length; i++) {
+        const line = lines[i]!;
+        if (!line.trim()) continue;
+        const indent = indentOf(line);
+        if (indent === 0) break;
+        if (indent === 2 && line.endsWith(":")) {
+          const key = unquoteLockfileKey(line.slice(0, -1));
+          if (!importers.has(key)) importers.set(key, i);
+        }
+      }
+    }
+    parsed = { kind: "pnpm", lines, importers };
+  } else if (file === "yarn.lock") {
+    parsed = { kind: "yarn", versions: indexYarn(text) };
+  } else if (file === "bun.lock") {
+    parsed = { kind: "bun", text };
+  } else {
+    parsed = {
+      kind: "npm",
+      json: JSON.parse(text) as {
+        packages?: Record<string, Resolution>;
+        dependencies?: Record<string, Resolution>;
+      },
+    };
+  }
+  cache.set(lockfile, parsed);
+  return parsed;
+}
+
 function fromLockfile(
   lockfile: string,
   dir: string,
   name: string,
   range: string,
+  cache: Map<string, CachedLockfile | null>,
 ): Resolution | undefined {
-  const file = lockfile.slice(dirname(lockfile).length + 1);
-  if (file === "bun.lockb" || !statSync(lockfile).isFile()) return undefined;
-  const text = readFileSync(lockfile, "utf8");
+  const parsed = loadLockfile(lockfile, cache);
+  if (!parsed) return undefined;
   const importer = relative(dirname(lockfile), dir).split(sep).join("/");
-  if (file === "pnpm-lock.yaml") return { version: fromPnpm(text, importer || ".", name) };
-  if (file === "yarn.lock") return { version: fromYarn(text, name, range) };
-  if (file === "bun.lock") return { version: fromBun(text, name) };
-  return fromNpm(text, importer, name);
+  if (parsed.kind === "pnpm")
+    return { version: lookupPnpm(parsed.lines, parsed.importers, importer || ".", name) };
+  if (parsed.kind === "yarn")
+    return { version: parsed.versions.get(`${name}@${range.replace(/^npm:/, "")}`) };
+  if (parsed.kind === "bun") return { version: fromBun(parsed.text, name) };
+  return lookupNpm(parsed.json, importer, name);
 }
 
-// pnpm 7 and later list each project under `importers:`, and pnpm 6 the
-// root's dependencies at the top, as `name: version` or a `version:` line
-// below the name.
-export function fromPnpm(text: string, importer: string, name: string): string | undefined {
-  const lines = text.split(/\r?\n/);
-  const unquote = (key: string) => key.trim().replace(/^(['"])(.*)\1$/, "$2");
-  const indentOf = (line: string) => line.length - line.trimStart().length;
+const unquoteLockfileKey = (key: string) => key.trim().replace(/^(['"])(.*)\1$/, "$2");
+const indentOf = (line: string) => line.length - line.trimStart().length;
+
+function lookupPnpm(
+  lines: string[],
+  importers: Map<string, number> | null,
+  importer: string,
+  name: string,
+): string | undefined {
   let base = 0;
   let start = 0;
-  const importers = lines.indexOf("importers:");
-  if (importers !== -1) {
-    const at = lines.findIndex(
-      (line, i) =>
-        i > importers &&
-        indentOf(line) === 2 &&
-        line.endsWith(":") &&
-        unquote(line.slice(0, -1)) === importer,
-    );
-    if (at === -1) return undefined;
+  if (importers !== null) {
+    const at = importers.get(importer);
+    if (at === undefined) return undefined;
     base = 4;
     start = at + 1;
   } else if (importer !== ".") return undefined;
@@ -257,7 +358,7 @@ export function fromPnpm(text: string, importer: string, name: string): string |
     if (!field || indent !== base + 2) continue;
     // Package names have no colon.
     const colon = line.indexOf(":");
-    if (unquote(line.slice(0, colon)) !== name) continue;
+    if (unquoteLockfileKey(line.slice(0, colon)) !== name) continue;
     const inline = line.slice(colon + 1).trim();
     if (inline) return cleanVersion(inline);
     const next =
@@ -267,15 +368,36 @@ export function fromPnpm(text: string, importer: string, name: string): string |
   return undefined;
 }
 
+// pnpm 7 and later list each project under `importers:`, and pnpm 6 the
+// root's dependencies at the top, as `name: version` or a `version:` line
+// below the name.
+export function fromPnpm(text: string, importer: string, name: string): string | undefined {
+  const lines = text.split(/\r?\n/);
+  const importers = lines.indexOf("importers:");
+  if (importers === -1) return lookupPnpm(lines, null, importer, name);
+  const at = lines.findIndex(
+    (line, i) =>
+      i > importers &&
+      indentOf(line) === 2 &&
+      line.endsWith(":") &&
+      unquoteLockfileKey(line.slice(0, -1)) === importer,
+  );
+  if (at === -1) return undefined;
+  return lookupPnpm(lines, new Map([[importer, at]]), importer, name);
+}
+
 // "4.1.0(supports-color@8.1.1)" and "'4.1.0'" read as 4.1.0, and a link or
 // file version as none.
 const cleanVersion = (text: string) => /^['"]?(\d+\.\d+\.\d+[^('"\s]*)/.exec(text)?.[1];
 
-function fromNpm(text: string, importer: string, name: string): Resolution | undefined {
-  const json = JSON.parse(text) as {
+function lookupNpm(
+  json: {
     packages?: Record<string, Resolution>;
     dependencies?: Record<string, Resolution>;
-  };
+  },
+  importer: string,
+  name: string,
+): Resolution | undefined {
   // The nearest node_modules above the importer that has it, as Node looks.
   const dirs = importer ? importer.split("/") : [];
   for (let depth = dirs.length; depth >= 0; depth--) {
@@ -284,6 +406,36 @@ function fromNpm(text: string, importer: string, name: string): Resolution | und
     if (pkg?.version) return pkg;
   }
   return json.dependencies?.[name];
+}
+
+function indexYarn(text: string): Map<string, string> {
+  const versions = new Map<string, string>();
+  const lines = text.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (/^\s|^#/.test(line) || !line.endsWith(":")) continue;
+    let version: string | undefined;
+    let j = i + 1;
+    for (; j < lines.length && /^\s/.test(lines[j]!); j++) {
+      if (version === undefined) {
+        const match = /^\s+version:?\s+"?([^"\s]+)"?/.exec(lines[j]!);
+        if (match) version = match[1];
+      }
+    }
+    if (version !== undefined) {
+      for (const raw of line.slice(0, -1).split(",")) {
+        const descriptor = raw.trim().replace(/^"|"$/g, "");
+        const at = descriptor.indexOf("@", descriptor.startsWith("@") ? 1 : 0);
+        if (at <= 0) continue;
+        const pkg = descriptor.slice(0, at);
+        const range = descriptor.slice(at + 1).replace(/^npm:/, "");
+        const key = `${pkg}@${range}`;
+        if (!versions.has(key)) versions.set(key, version);
+      }
+    }
+    i = j - 1;
+  }
+  return versions;
 }
 
 // yarn 1 and yarn 2 and later both start an entry with its descriptors,
