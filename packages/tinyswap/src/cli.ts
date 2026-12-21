@@ -16,10 +16,11 @@ rewrites their imports and swaps the dependencies in package.json. dir
 defaults to the current directory.
 
 Options:
-  --yes            Migrate everything found without asking
+  -y, --yes        Migrate everything found without asking
   --dry-run        Print the changes as a diff and write nothing
   --only <names>   Migrate only these libraries, a comma-separated list
   --force          Write even when the git tree has uncommitted changes
+  -v, --version    Show the version
   -h, --help       Show this help`;
 
 let args;
@@ -31,6 +32,7 @@ try {
       "dry-run": { type: "boolean" },
       only: { type: "string" },
       force: { type: "boolean" },
+      version: { type: "boolean", short: "v" },
       help: { type: "boolean", short: "h" },
     },
   });
@@ -41,6 +43,10 @@ try {
 const { values, positionals } = args;
 if (values.help) {
   console.log(USAGE);
+  process.exit(0);
+}
+if (values.version) {
+  console.log(pkgVersion());
   process.exit(0);
 }
 if (positionals.length > 1) {
@@ -58,10 +64,17 @@ const [p, { default: pc }, { gitChanges, packageManager, scan }, { byName }] = a
 const root = resolve(positionals[0] ?? ".");
 const dryRun = values["dry-run"] ?? false;
 const yes = values.yes ?? false;
-const only = values.only
-  ?.split(",")
-  .map((name) => name.trim())
-  .filter(Boolean);
+const only =
+  values.only === undefined
+    ? undefined
+    : [
+        ...new Set(
+          values.only
+            .split(",")
+            .map((name) => name.trim())
+            .filter(Boolean),
+        ),
+      ];
 
 const fail = (message: string): never => {
   p.cancel(message);
@@ -71,6 +84,8 @@ const fail = (message: string): never => {
 p.intro(pc.inverse(" tinyswap "));
 
 if (!existsSync(resolve(root, "package.json"))) fail(`${root} has no package.json.`);
+if (only && only.length === 0)
+  fail(`--only needs at least one library name. tinyswap knows ${[...byName.keys()].join(", ")}.`);
 for (const name of only ?? [])
   if (!byName.has(name))
     fail(`--only: tinyswap doesn't migrate ${name}. It knows ${[...byName.keys()].join(", ")}.`);
@@ -262,14 +277,19 @@ function printDiff(
   );
 }
 
-// The tiny packages release together with tinyswap, at one version, so
-// its own version is theirs. An unreleased checkout asks for the latest.
-function ranges(): Record<Tiny, string> {
+function pkgVersion(): string {
   const { version } = JSON.parse(
     readFileSync(new URL("../package.json", import.meta.url), "utf8"),
   ) as {
     version: string;
   };
+  return version;
+}
+
+// The tiny packages release together with tinyswap, at one version, so
+// its own version is theirs. An unreleased checkout asks for the latest.
+function ranges(): Record<Tiny, string> {
+  const version = pkgVersion();
   const range = version === "0.0.0" ? "latest" : `^${version}`;
   return { tinyaml: range, tinyjson5: range, tinyini: range, tinylinkify: range };
 }
