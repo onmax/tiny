@@ -77,13 +77,14 @@ The range added is the version of tinyswap that ran, since tinyaml, tinyjson5, t
 
 ## Options
 
-| Option           | What it does                                                                       |
-| ---------------- | ---------------------------------------------------------------------------------- |
-| `--yes`, `-y`    | Move every library found without asking. Doesn't run install.                      |
-| `--dry-run`      | Print the changes as a diff and write nothing.                                     |
-| `--only <names>` | Move only these libraries, a comma-separated list: `--only js-yaml,ini`.           |
-| `--force`        | Write even if the git tree has uncommitted changes, or there is no git repository. |
-| `--help`, `-h`   | Print the usage.                                                                   |
+| Option            | What it does                                                                       |
+| ----------------- | ---------------------------------------------------------------------------------- |
+| `--yes`, `-y`     | Move every library found without asking. Doesn't run install.                      |
+| `--dry-run`       | Print the changes as a diff and write nothing.                                     |
+| `--only <names>`  | Move only these libraries, a comma-separated list: `--only js-yaml,ini`.           |
+| `--force`         | Write even if the git tree has uncommitted changes, or there is no git repository. |
+| `--version`, `-v` | Print the version.                                                                 |
+| `--help`, `-h`    | Print the usage.                                                                   |
 
 tinyswap won't write to a project with uncommitted changes, so `git diff` shows exactly what it did and `git checkout .` undoes it. Without a terminal it needs `--yes` or `--dry-run`.
 

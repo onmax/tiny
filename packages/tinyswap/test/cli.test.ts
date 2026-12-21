@@ -43,6 +43,16 @@ describe("tinyswap", () => {
     expect(status).toBe(0);
     expect(output).toMatch(/^Usage: tinyswap \[dir\] \[options\]/);
     expect(output).toContain("--dry-run");
+    expect(output).toContain("-y, --yes");
+    expect(output).toContain("-v, --version");
+  });
+
+  it("prints its version", () => {
+    for (const flag of ["--version", "-v"]) {
+      const { status, output } = run(".", flag);
+      expect(status).toBe(0);
+      expect(output.trim()).toBe(version);
+    }
   });
 
   it("rejects an unknown flag", () => {
@@ -104,9 +114,12 @@ describe("tinyswap", () => {
     expect(output).toContain("Moved js-yaml, ini.");
   });
 
-  it("--only migrates the libraries named", () => {
+  it("--only migrates the libraries named and deduplicates repeats", () => {
     const root = app();
-    expect(run(root, "--yes", "--only", "ini").status).toBe(0);
+    const res = run(root, "--yes", "--only", "ini, ini");
+    expect(res.status).toBe(0);
+    expect(res.output).toContain("Moved ini.");
+    expect(res.output).not.toContain("Moved ini, ini.");
     expect(read(root, "src/config.ts")).toBe(
       `import yaml from "js-yaml";\nimport ini from "tinyini/ini";\n`,
     );
@@ -116,8 +129,14 @@ describe("tinyswap", () => {
     });
   });
 
-  it("--only rejects a library it doesn't know or the project doesn't use", () => {
+  it("--only rejects an empty value or a library it doesn't know or the project doesn't use", () => {
     const root = app();
+    for (const value of ["", ",", " , "]) {
+      expect(run(root, "--yes", "--only", value)).toEqual({
+        status: 1,
+        output: expect.stringContaining("--only needs at least one library name."),
+      });
+    }
     expect(run(root, "--yes", "--only", "lodash")).toEqual({
       status: 1,
       output: expect.stringContaining("--only: tinyswap doesn't migrate lodash."),
