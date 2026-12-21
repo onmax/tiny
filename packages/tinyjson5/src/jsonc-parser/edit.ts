@@ -4,10 +4,6 @@ import type { Edit, JSONPath, ModificationOptions, Node, ParseError, Segment } f
 import { format, isEOL } from "./format.ts";
 import { findNodeAtLocation, parseTree } from "./parser.ts";
 
-export function removeProperty(text: string, path: JSONPath, options: ModificationOptions): Edit[] {
-  return setProperty(text, path, void 0, options);
-}
-
 export function setProperty(
   text: string,
   originalPath: JSONPath,
@@ -232,8 +228,4 @@ export function applySortedEdits(text: string, edits: Edit[]): string {
     end = offset;
   }
   return text.substring(0, end) + result;
-}
-
-export function isWS(text: string, offset: number) {
-  return "\r\n \t".indexOf(text.charAt(offset)) !== -1;
 }

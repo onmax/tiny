@@ -102,7 +102,6 @@
   "devDependencies": {
     "@types/node": "^26.6.6",
     "comment-json": "4.6.2",
-    "comment-json-v5": "npm:comment-json@5.0.0",
     "esbuild": "^0.28.2",
     "jju": "1.4.0",
     "js-yaml-v3": "npm:js-yaml@3.14.1",
