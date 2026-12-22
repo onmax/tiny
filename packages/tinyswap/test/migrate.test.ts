@@ -558,19 +558,19 @@ const { match } = require("linkify-it");
   it("uses the nearest package.json's version in a workspace", () => {
     const root = project({
       "package.json": { private: true, devDependencies: { "js-yaml": "^4.1.0" } },
-      "packages/old/package.json": { dependencies: { "js-yaml": "^5.0.0" } },
-      "packages/new/package.json": { dependencies: { react: "^19.0.0" } },
-      "packages/old/index.js": `import { load } from "js-yaml";\n`,
-      "packages/new/index.js": `import yaml from "js-yaml";\n`,
+      "packages/app/package.json": { dependencies: { "js-yaml": "^5.0.0" } },
+      "packages/app-tools/package.json": { dependencies: { react: "^19.0.0" } },
+      "packages/app/index.js": `import { load } from "js-yaml";\n`,
+      "packages/app-tools/index.js": `import yaml from "js-yaml";\n`,
       "scripts/build.js": `import yaml from "js-yaml";\n`,
     });
     migrate(root, ["js-yaml"]);
-    expect(read(root, "packages/old/index.js")).toBe(
+    expect(read(root, "packages/app/index.js")).toBe(
       `import { load } from "tinyaml/js-yaml-v5";\n`,
     );
-    expect(read(root, "packages/new/index.js")).toBe(`import yaml from "tinyaml/js-yaml";\n`);
+    expect(read(root, "packages/app-tools/index.js")).toBe(`import yaml from "tinyaml/js-yaml";\n`);
     expect(read(root, "scripts/build.js")).toBe(`import yaml from "tinyaml/js-yaml";\n`);
-    expect(JSON.parse(read(root, "packages/old/package.json"))).toEqual({
+    expect(JSON.parse(read(root, "packages/app/package.json"))).toEqual({
       dependencies: { tinyaml: "^1.2.0" },
     });
     expect(JSON.parse(read(root, "package.json"))).toEqual({
