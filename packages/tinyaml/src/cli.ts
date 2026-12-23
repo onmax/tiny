@@ -8,17 +8,35 @@ const USAGE = `Usage: tinyaml-lint <file or glob>... [--format text|json]
 
 Checks YAML files the way tinyaml loads them. Exits with 1 if there are problems.`;
 
-const { positionals, values } = parseArgs({
-  allowPositionals: true,
-  options: {
-    format: { type: "string", default: "text" },
-    help: { type: "boolean", short: "h" },
-  },
-});
+function failUsage(message?: string): never {
+  if (message) console.error(`tinyaml-lint: ${message}`);
+  console.error(USAGE);
+  process.exit(2);
+}
 
-if (values.help || !positionals.length || (values.format !== "text" && values.format !== "json")) {
+const parseCliArgs = () => {
+  try {
+    return parseArgs({
+      allowPositionals: true,
+      options: {
+        format: { type: "string", default: "text" },
+        help: { type: "boolean", short: "h" },
+      },
+    });
+  } catch (error) {
+    return failUsage(error instanceof Error ? error.message : String(error));
+  }
+};
+
+const { positionals, values } = parseCliArgs();
+
+if (values.help) {
   console.log(USAGE);
-  process.exit(values.help ? 0 : 2);
+  process.exit(0);
+}
+if (!positionals.length) failUsage();
+if (values.format !== "text" && values.format !== "json") {
+  failUsage(`unsupported format "${values.format}"; expected text or json`);
 }
 
 let failed = false;
