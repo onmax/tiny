@@ -116,11 +116,24 @@ site.yaml:2:1 tinyaml/invalid-yaml tinyaml can't load this YAML: duplicated mapp
     });
   });
 
-  it("prints its usage, and exits with 2 on bad arguments", () => {
+  it("prints its usage on stdout for --help, and exits with 2 on stderr for bad arguments", () => {
     const help = run("--help");
-    expect(help.status).toBe(0);
+    expect(help).toMatchObject({ status: 0, stderr: "" });
     expect(help.stdout).toMatch(/^Usage: tinyaml-lint /);
-    expect(run().status).toBe(2);
-    expect(run("--format", "xml", "clean.yaml").status).toBe(2);
+
+    for (const [args, detail] of [
+      [[], undefined],
+      [["--format", "json"], undefined],
+      [["--format", "xml", "clean.yaml"], /unsupported format "xml"/],
+      [["--unknown", "clean.yaml"], /Unknown option '--unknown'/],
+      [["--format"], /Option '--format(?: <value>)?' argument missing/],
+    ] as const) {
+      const result = run(...args);
+      expect(result.status, args.join(" ")).toBe(2);
+      expect(result.stdout, args.join(" ")).toBe("");
+      expect(result.stderr, args.join(" ")).toContain("Usage: tinyaml-lint ");
+      if (detail) expect(result.stderr, args.join(" ")).toMatch(detail);
+      expect(result.stderr, args.join(" ")).not.toContain("TypeError");
+    }
   });
 });
