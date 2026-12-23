@@ -7,8 +7,6 @@ description: Install tinyjson5 and read and write JSON5, or JSON with comments, 
 pnpm add tinyjson5
 ```
 
-npm holds only a 0.0.0 placeholder under this name until the first release. Until then, clone [the repository](https://github.com/onmax/tiny) and run `pnpm install` and `pnpm build` to get the package in `dist/`.
-
 ```ts
 import JSON5, { parse, stringify } from "tinyjson5";
 
