@@ -45,8 +45,6 @@ An independent project by [@onmax](https://github.com/onmax).
 pnpm add tinylinkify
 ```
 
-npm holds no package under this name until the first release. Until then, clone this repository and run `pnpm install` and `pnpm build` to get the package in `dist/`.
-
 ```ts
 import { find, test } from "tinylinkify";
 

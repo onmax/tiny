@@ -7,8 +7,6 @@ description: Install tinylinkify and find GFM links in plain text with its own A
 pnpm add tinylinkify
 ```
 
-npm holds no package under this name until the first release. Until then, clone this repository and run `pnpm install` and `pnpm build` to get the package in `dist/`.
-
 ```ts
 import { find, test } from "tinylinkify";
 

@@ -49,8 +49,6 @@ An independent project by [@onmax](https://github.com/onmax).
 pnpm add tinyini
 ```
 
-npm holds only a 0.0.0 placeholder under this name until the first release. Until then, clone this repository and run `pnpm install` and `pnpm build` to get the package in `dist/`.
-
 ```ts
 import { parse, stringify } from "tinyini";
 

@@ -41,7 +41,7 @@ export function stringify(
 ): string;
 export function stringify(
   value: any,
-  replacer: (string | number)[],
+  replacer: readonly (string | number)[],
   space?: string | number | null,
 ): string;
 export function stringify(value: any, options: StringifyOptions): string;
