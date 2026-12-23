@@ -1,7 +1,17 @@
 import { describe, expect, it } from "vite-plus/test";
+import { stringify as stringifyRoot } from "../src/index.ts";
 import { stringify } from "../src/json5/index.ts";
+import { stringify as stringifyV1 } from "../src/json5-v1/index.ts";
 
 describe("stringify", () => {
+  it("accepts a frozen property list in the requested order", () => {
+    const keys = Object.freeze(["c", "a"]);
+    const value = { a: 1, b: 2, c: 3 };
+    expect(stringifyRoot(value, keys)).toBe("{c:3,a:1}");
+    expect(stringify(value, keys)).toBe("{c:3,a:1}");
+    expect(stringifyV1(value, keys)).toBe("{c:3,a:1}");
+  });
+
   it("writes identifier keys bare and picks the quote that needs fewer escapes", () => {
     expect(stringify({ a: 1, "a-b": "it's", c: `say "hi"`, d: `'"'` })).toBe(
       `{a:1,'a-b':"it's",c:'say "hi"',d:"'\\"'"}`,
