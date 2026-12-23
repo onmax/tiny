@@ -6,7 +6,7 @@ Moves a project to the [tinyaml](../tinyaml), [tinyjson5](../tinyjson5), [tinyin
 npx tinyswap [dir]
 ```
 
-`dir` defaults to the current directory. tinyswap isn't on npm until the first release. Until then, clone this repository, run `pnpm install` and `pnpm build`, and run `node packages/tinyswap/dist/cli.mjs`.
+`dir` defaults to the current directory.
 
 ## What it does
 
