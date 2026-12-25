@@ -62,9 +62,12 @@ function makeScan(isBytes: boolean) {
     let i = 0;
     let d = 0;
     while (i < n && ((d = isBytes ? src[i] : src.charCodeAt(i)) === 32 || d === 9)) i++;
-    if (isBytes) {
-      if (i + 2 < n && src[i] === 0xef && src[i + 1] === 0xbb && src[i + 2] === 0xbf) i += 3;
-    } else if (i < n && src.charCodeAt(i) === 0xfeff) i++;
+    if (
+      isBytes
+        ? src[i] === 0xef && src[i + 1] === 0xbb && src[i + 2] === 0xbf
+        : src.charCodeAt(i) === 0xfeff
+    )
+      i += isBytes ? 3 : 1;
     for (;;) {
       while (i < n && ((d = isBytes ? src[i] : src.charCodeAt(i)) === 32 || d === 9)) i++;
       if (i >= n) break;
@@ -202,7 +205,7 @@ export function parse_to_json(contents: string): { version: string; body?: Node[
  * Rust's error for bytes that aren't UTF-8: where the valid part ends, and
  * how many bytes the bad sequence has, or none if the input ends inside it.
  */
-function utf8Error(bytes: Uint8Array): string | undefined {
+function checkUtf8(bytes: Uint8Array): void {
   const n = bytes.length;
   let i = 0;
   for (; i + 3 < n; i += 4)
@@ -226,11 +229,12 @@ function utf8Error(bytes: Uint8Array): string | undefined {
     else if (width > 2 && (bytes[i + 2]! & 0xc0) !== 0x80) bad = 2;
     else if (width > 3 && i + 3 >= n) bad = -1;
     else if (width > 3 && (bytes[i + 3]! & 0xc0) !== 0x80) bad = 3;
-    if (bad > 0) return `invalid utf-8 sequence of ${bad} bytes from index ${i}`;
-    if (bad < 0) return `incomplete utf-8 byte sequence from index ${i}`;
+    if (bad)
+      throw new Error(
+        `${bad > 0 ? `invalid utf-8 sequence of ${bad} bytes` : "incomplete utf-8 byte sequence"} from index ${i}`,
+      );
     i += width;
   }
-  return undefined;
 }
 
 /**
@@ -239,15 +243,17 @@ function utf8Error(bytes: Uint8Array): string | undefined {
  * throw the Error Rust's from_utf8 gives.
  */
 export function parse_to_uint32array(contents: Uint8Array): Uint32Array {
-  let bytes: Uint8Array;
+  let bytes = contents;
   const proto = contents && Object.getPrototypeOf(contents);
   if (
-    (proto === Uint8Array.prototype ||
-      (typeof Buffer !== "undefined" && proto === Buffer.prototype)) &&
-    !Object.hasOwn(contents, "length")
+    !(
+      (proto === Uint8Array.prototype ||
+        (typeof Buffer !== "undefined" && proto === Buffer.prototype)) &&
+      !Object.hasOwn(contents, "length") &&
+      contents.length > 0 &&
+      contents.length <= 0x7fffffff
+    )
   ) {
-    bytes = contents;
-  } else {
     // wasm-bindgen copies the argument into memory the same way, after a
     // malloc that takes the length as an i32 and traps on a negative one.
     const n = malloc(contents.length * 1);
@@ -257,8 +263,7 @@ export function parse_to_uint32array(contents: Uint8Array): Uint32Array {
     const end = contents.length | 0;
     if (end >= 0 && end < bytes.length) bytes = bytes.subarray(0, end);
   }
-  const error = utf8Error(bytes);
-  if (error) throw new Error(error);
+  checkUtf8(bytes);
   return scanBytes(bytes);
 }
 
