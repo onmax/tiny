@@ -184,6 +184,12 @@ describe("parse", () => {
     expect(() => parse("a: [!!str\n,b]")).toThrow(/too little indentation/);
   });
 
+  it("distinguishes an unfinished collection from a missing comma", () => {
+    expect(() => parse("[1, 2")).toThrow(/unclosed flow collection/);
+    expect(() => parse("{a: 1")).toThrow(/unclosed flow collection/);
+    expect(() => parse("[[1] [2]]")).toThrow(/missing comma/);
+  });
+
   it("rejects an implicit key whose properties or collection span lines", () => {
     const tags = { "!k": () => "k" };
     for (const text of ["[!k\n [a]: b]", "[!k\n {a: c}: b]", "[!k [a,\n b]: c]", "[!k [a]\n: b]"])

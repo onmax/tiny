@@ -1895,8 +1895,8 @@ function parseFlowCollection(indent: number): unknown {
     else (result as unknown[]).push(pair ? setKey({}, key, value, at) : node);
     if (nested) depth--;
     if (ch === COMMA) pos++;
-    // js-yaml says when the input ends where a comma or the end should be.
-    else if (ch !== close) fail((js5 || lines) && ch !== ch ? E.FLOW_END : E.MISSED_COMMA);
+    else if (ch !== close)
+      fail((js5 || lines || (spec && !yaml)) && ch !== ch ? E.FLOW_END : E.MISSED_COMMA);
   }
   plain = false;
   depth--;
