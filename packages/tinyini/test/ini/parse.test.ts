@@ -1,6 +1,11 @@
+import { createRequire } from "node:module";
 import { describe, expect, it } from "vite-plus/test";
 import ini, { decode, parse } from "../../src/ini/index.ts";
+import { decode as decodeV1 } from "../../src/ini-v1/index.ts";
+import { decode as decodeV2 } from "../../src/ini-v2/index.ts";
 import { gitToIni } from "../../scripts/shared.ts";
+
+const require = createRequire(import.meta.url);
 
 describe("parse", () => {
   it("reads sections, comments, arrays, quotes, and escapes", () => {
@@ -62,5 +67,24 @@ k = v
     expect(() => parse("a = null\n[a.b.c]\nx = 1")).toThrow(
       "Cannot convert undefined or null to object",
     );
+  });
+
+  it("matches ini on array sections with inherited or length keys", () => {
+    const versions = [
+      ["ini", decode, require("ini").decode],
+      ["ini-v2", decodeV2, require("ini-v2").decode],
+      ["ini-v1", decodeV1, require("ini-v1").decode],
+    ] as const;
+    const inputs: [string, { bracketedArray?: boolean }?][] = [
+      ["a[]=1\n[a]\nmap[]=x"],
+      ["a[]=1\n[a]\nlength=null\nlength=null", { bracketedArray: false }],
+      ["a[]=1\n[a]\nlength[]=null"],
+      ["a = '{\"x\":1}'\n[a]\ntoString[]=x"],
+    ];
+    for (const [, ours, theirs] of versions) {
+      for (const [text, opts] of inputs) {
+        expect(ours(text, opts && { ...opts })).toEqual(theirs(text, opts && { ...opts }));
+      }
+    }
   });
 });
