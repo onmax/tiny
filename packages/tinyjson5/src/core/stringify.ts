@@ -178,13 +178,17 @@ function quoteString(value: string, quote: unknown): string {
   if (lean && !value.isWellFormed()) plain = false;
   const quoteChar = (quote || (single > double ? '"' : "'")) as string;
   // The lean mode only takes one of the two quotes.
-  const body =
-    lean || quoteChar === "'" || quoteChar === '"'
-      ? plain && (quoteChar === "'" ? single : double) === 0
-        ? value
-        : escape(value, quoteChar.charCodeAt(0))
-      : escape(value, -1).replace(new RegExp(quoteChar, "g"), ESCAPES[quoteChar] as string);
-  return quoteChar + body + quoteChar;
+  if (lean || quoteChar === "'" || quoteChar === '"') {
+    if (plain && (quoteChar === "'" ? single : double) === 0) return quoteChar + value + quoteChar;
+    return quoteChar + escape(value, quoteChar.charCodeAt(0)) + quoteChar;
+  }
+  // Any other quote goes through json5's own steps: a regular expression made
+  // from the option, replaced by whatever the table holds for it.
+  const product = escape(value, -1).replace(
+    new RegExp(quoteChar, "g"),
+    ESCAPES[quoteChar] as string,
+  );
+  return quoteChar + product + quoteChar;
 }
 
 function escape(value: string, quote: number): string {

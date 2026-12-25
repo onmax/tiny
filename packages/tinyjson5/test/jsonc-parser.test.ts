@@ -156,4 +156,34 @@ describe("jsonc-parser", () => {
     scanner.setPosition(NaN);
     expect(scanner.scan()).toBe(11);
   });
+
+  it("captures visitor callbacks once and invokes them unbound", () => {
+    const makeVisitor = (log: string[]) => {
+      const visitor: Omit<ours.JSONVisitor, "onError"> = {
+        onComment(this: unknown, offset, length) {
+          log.push(`comment:${this === undefined}:${offset}:${length}`);
+          delete visitor.onComment;
+        },
+        onSeparator(this: unknown, char) {
+          log.push(`sep:${this === undefined}:${char}`);
+          delete visitor.onSeparator;
+        },
+        onObjectProperty(this: unknown, prop) {
+          log.push(`prop:${this === undefined}:${prop}`);
+          delete visitor.onObjectProperty;
+        },
+        onLiteralValue(this: unknown, val) {
+          log.push(`lit:${this === undefined}:${String(val)}`);
+          delete visitor.onLiteralValue;
+        },
+      };
+      return visitor;
+    };
+    const oursLog: string[] = [];
+    const theirsLog: string[] = [];
+    ours.visit('/*a*/ /*b*/ {"x": 1, "y": 2}', makeVisitor(oursLog));
+    theirs.visit('/*a*/ /*b*/ {"x": 1, "y": 2}', makeVisitor(theirsLog));
+    expect(oursLog).toEqual(theirsLog);
+    expect(oursLog.filter((entry) => entry.startsWith("comment:")).length).toBe(2);
+  });
 });

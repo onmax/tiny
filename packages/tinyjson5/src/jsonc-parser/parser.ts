@@ -349,7 +349,8 @@ export function visit(text: string, visitor: JSONVisitor, options: ParseOptions 
 function walk(text: string, visitor: JSONVisitor, options: ParseOptions, light: boolean): boolean {
   const disallowComments = options && options.disallowComments;
   const allowTrailingComma = options && options.allowTrailingComma;
-  const scanner = createScanner(text, !disallowComments && !visitor.onComment ? 3 : 2);
+  const commentFn = visitor.onComment;
+  const scanner = createScanner(text, !disallowComments && !commentFn ? 3 : 2);
   const jsonPath: JSONPath = [];
   // jsonc-parser makes a new one for each call; each reads the path when called.
   const pathSupplier = () => jsonPath.slice();
@@ -399,9 +400,9 @@ function walk(text: string, visitor: JSONVisitor, options: ParseOptions, light: 
   const onArrayBegin = begin(visitor.onArrayBegin);
   const onArrayEnd = end(visitor.onArrayEnd);
   const onLiteralValue = oneArg(visitor.onLiteralValue, true);
-  const onSeparator = visitor.onSeparator && oneArg(visitor.onSeparator);
-  const onComment = visitor.onComment
-    ? () => suppressedCallbacks === 0 && visitor.onComment!(offset(), length(), line(), character())
+  const onSeparator = oneArg(visitor.onSeparator);
+  const onComment = commentFn
+    ? () => suppressedCallbacks === 0 && commentFn(offset(), length(), line(), character())
     : noop;
   const onError = oneArg(visitor.onError);
 
@@ -441,17 +442,6 @@ function walk(text: string, visitor: JSONVisitor, options: ParseOptions, light: 
     }
   }
 
-  function parseString(isValue: boolean): boolean {
-    const value = scanner.getTokenValue();
-    if (isValue) onLiteralValue(value);
-    else {
-      onObjectProperty(value);
-      if (!light) jsonPath.push(value);
-    }
-    scanNext();
-    return true;
-  }
-
   function parseLiteral(): boolean {
     switch (tok) {
       case 11: {
@@ -484,9 +474,11 @@ function walk(text: string, visitor: JSONVisitor, options: ParseOptions, light: 
       handleError(3 /* PropertyNameExpected */, [2, 5]);
       return false;
     }
-    parseString(false);
-    if ((tok as number) === 6) {
-      onSeparator?.(":");
+    const key = scanner.getTokenValue();
+    onObjectProperty(key);
+    if (!light) jsonPath.push(key);
+    if (scanNext() === 6) {
+      onSeparator(":");
       scanNext();
       if (!parseValue()) handleError(4 /* ValueExpected */, [2, 5]);
     } else handleError(5 /* ColonExpected */, [2, 5]);
@@ -501,7 +493,7 @@ function walk(text: string, visitor: JSONVisitor, options: ParseOptions, light: 
     while (tok !== 2 && tok !== 17) {
       if (tok === 5) {
         if (!needsComma) handleError(4);
-        onSeparator?.(",");
+        onSeparator(",");
         if (scanNext() === 2 && allowTrailingComma) break;
       } else if (needsComma) handleError(6 /* CommaExpected */);
       if (!parseProperty()) handleError(4, [2, 5]);
@@ -516,25 +508,24 @@ function walk(text: string, visitor: JSONVisitor, options: ParseOptions, light: 
   function parseArray(): boolean {
     onArrayBegin();
     scanNext();
-    let isFirstElement = true;
+    let index = 0;
     let needsComma = false;
     while (tok !== 4 && tok !== 17) {
       if (tok === 5) {
         if (!needsComma) handleError(4);
-        onSeparator?.(",");
+        onSeparator(",");
         if (scanNext() === 4 && allowTrailingComma) break;
       } else if (needsComma) handleError(6);
       if (!light) {
-        if (isFirstElement) {
-          jsonPath.push(0);
-          isFirstElement = false;
-        } else (jsonPath[jsonPath.length - 1] as number)++;
+        if (index === 0) jsonPath.push(0);
+        else jsonPath[jsonPath.length - 1] = index;
+        index++;
       }
       if (!parseValue()) handleError(4, [4, 5]);
       needsComma = true;
     }
     onArrayEnd();
-    if (!light && !isFirstElement) jsonPath.pop();
+    if (!light && index > 0) jsonPath.pop();
     if (tok !== 4) handleError(8 /* CloseBracketExpected */, [4], true);
     else scanNext();
     return true;
@@ -547,7 +538,9 @@ function walk(text: string, visitor: JSONVisitor, options: ParseOptions, light: 
       case 1:
         return parseObject();
       case 10:
-        return parseString(true);
+        onLiteralValue(scanner.getTokenValue());
+        scanNext();
+        return true;
       default:
         return parseLiteral();
     }

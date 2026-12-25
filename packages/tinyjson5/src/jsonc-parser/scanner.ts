@@ -2,7 +2,7 @@
 // with its tokens, values, errors, offsets and line counts, but token values
 // sliced from the text instead of built a character at a time. Token kinds
 // and errors are the numbers of its SyntaxKind and ScanError, noted inline.
-import type { JSONScanner } from "./index.ts";
+import type { JSONScanner, ScanError, SyntaxKind } from "./index.ts";
 
 export function createScanner(text: string, ignoreTrivia: boolean | number = false): JSONScanner {
   const len = text.length;
@@ -13,12 +13,12 @@ export function createScanner(text: string, ignoreTrivia: boolean | number = fal
   let valueStart = 0;
   let valueEnd = 0;
   let tokenOffset = 0;
-  let token = 16; /* Unknown */
+  let token: SyntaxKind = 16; /* Unknown */
   let lineNumber = 0;
   let lineStartOffset = 0;
   let tokenLineStartOffset = 0;
   let prevTokenLineStartOffset = 0;
-  let scanError = 0; /* None */
+  let scanError: ScanError = 0; /* None */
 
   // Exactly `count` hex digits, or -1.
   function scanHexDigits(count: number): number {
@@ -128,14 +128,14 @@ export function createScanner(text: string, ignoreTrivia: boolean | number = fal
   }
 
   // A token whose value is the text from `start` to where the scan ended.
-  function sliced(kind: number, start = tokenOffset): number {
+  function sliced(kind: SyntaxKind, start = tokenOffset): SyntaxKind {
     value = undefined;
     valueStart = start;
     valueEnd = pos;
     return (token = kind);
   }
 
-  function scanNext(): number {
+  function scanNext(): SyntaxKind {
     if (ignoreTrivia) {
       while (pos < len) {
         const ch = text.charCodeAt(pos);
@@ -256,8 +256,8 @@ export function createScanner(text: string, ignoreTrivia: boolean | number = fal
     return (token = 16);
   }
 
-  function scanNextNonTrivia(): number {
-    let result: number;
+  function scanNextNonTrivia(): SyntaxKind {
+    let result: SyntaxKind;
     do result = scanNext();
     while (result === 12 || result === 13);
     return result;
@@ -274,7 +274,7 @@ export function createScanner(text: string, ignoreTrivia: boolean | number = fal
     getTokenStartLine: () => lineStartOffset,
     getTokenStartCharacter: () => tokenOffset - prevTokenLineStartOffset,
     getTokenError: () => scanError,
-  } as JSONScanner;
+  };
 }
 
 function isDigit(ch: number): boolean {

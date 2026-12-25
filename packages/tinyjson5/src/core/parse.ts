@@ -147,7 +147,8 @@ function propertyName(c: number): string {
 // Plain assignment on a fresh `{}` matches Object.defineProperty unless
 // `key` is `"__proto__"` or Object.prototype has a setter or read-only key.
 function setKey(object: Record<string, unknown>, key: string, value: unknown): void {
-  if (fastSet ? key === "__proto__" : key in object) Object.defineProperty(object, key, own(value));
+  if (fastSet ? key === "__proto__" : Object.hasOwn(Object.prototype, key))
+    Object.defineProperty(object, key, own(value));
   else object[key] = value;
 }
 
