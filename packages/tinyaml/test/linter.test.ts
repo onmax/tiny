@@ -95,8 +95,6 @@ describe("lint", () => {
     ["a: .5\nb: -.5\nc: +.5\n", []],
     ["a: yes \n", []],
     ["a:  yes\n", []],
-    ["a: yes \n", []],
-    ["a:  yes\n", []],
     ["a: yes #word\n", []],
     ["a: yes \t# comment\n", ["1:4"]],
     ["? key\n: yes\n  indeed\n", []],
