@@ -45,9 +45,10 @@ export function parse(text: string): Record<string, any> {
   let section = out;
   for (const line of text.split(/[\r\n]+/)) {
     const t = line.trim();
+    if (!t) continue;
     const c = t.charCodeAt(0);
-    if (!t || c === 59 || c === 35) continue;
-    if (c === 91 && t.charCodeAt(t.length - 1) === 93) {
+    if (c === 59 || c === 35) continue;
+    if (c === 91 && t.at(-1) === "]") {
       let name = t.slice(1, -1).trim();
       if (quoted(name, '"')) name = json(name) ?? name;
       // Split on the dots after an even run of backslashes, then unescape `\.` and `\\`.
@@ -68,22 +69,26 @@ export function parse(text: string): Record<string, any> {
     const match = c === 34 ? /^("(?:\\[^]|[^\\"])*")\s*(\[\]\s*)?(=|$)/.exec(t) : null;
     let key = match ? json(match[1]!) : undefined;
     let array = !!match?.[2];
-    let rest: string;
+    let eq: number;
     if (key === undefined) {
-      const eq = t.indexOf("=");
+      eq = t.indexOf("=");
       key = eq < 0 ? t : t.slice(0, eq).trimEnd();
-      rest = eq < 0 ? "" : t.slice(eq);
       array = key.length > 2 && key.endsWith("[]");
       if (array) key = key.slice(0, -2);
       if (!key) continue;
-    } else rest = t.slice(match![0].length - match![3]!.length);
+    } else eq = match![3] ? match![0].length - 1 : -1;
     if (key === "__proto__") continue;
-    const v = rest ? value(rest.slice(1).trim()) : true;
-    const current = section[key];
-    if (!array) section[key] = v;
-    else if (Array.isArray(current)) current.push(v);
-    // `key[]` after `key = value` keeps that value as the first item.
-    else section[key] = current === undefined || isSection(current) ? [v] : [current, v];
+    let v: unknown = eq < 0 ? true : value(t.slice(eq + 1).trim());
+    if (array) {
+      const current = section[key];
+      if (Array.isArray(current)) {
+        current.push(v);
+        continue;
+      }
+      // `key[]` after `key = value` keeps that value as the first item.
+      v = current === undefined || isSection(current) ? [v] : [current, v];
+    }
+    section[key] = v;
   }
   return out;
 }

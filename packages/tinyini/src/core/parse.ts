@@ -53,10 +53,9 @@ export function decode(str: string, opt: DecodeOptions = {}): Record<string, any
   const separators = typeof str !== "string" || /[\u2028\u2029]/.test(str);
   for (const line of str.split(/[\r\n]+/g)) {
     const text = line.trimStart();
-    const c = text.charCodeAt(0);
     // ini 1.x to 4.0 read a line of whitespace as the key "", set to true.
-    if (text ? c === 59 || c === 35 : !legacy || !line) continue;
-    if (line.charCodeAt(0) === 91) {
+    if (!text ? !legacy || !line : text[0] === ";" || text[0] === "#") continue;
+    if (line[0] === "[") {
       const close = line.indexOf("]");
       // ini 4.1 allows whitespace after the `]`.
       if (close > 0) {
@@ -105,15 +104,17 @@ export function decode(str: string, opt: DecodeOptions = {}): Record<string, any
             : valueRaw;
     // After `a=1` and then `[a]`, p is the string "1", where ini's writes do nothing.
     if (typeof p !== "object") continue;
-    if (isArray) {
-      // ini 1.x starts a new array over any falsy value, such as "" or false.
-      if (plain ? !p[key] : !Object.hasOwn(p, key)) p[key] = [];
-      else if (!Array.isArray(p[key])) p[key] = [p[key]];
-    }
     // A key without brackets after the same key with them still adds to the array.
+    // On an array section, assigning `length = [length]` is a no-op before `length = value`.
     const current = p[key];
     if (Array.isArray(current)) current.push(value);
-    else p[key] = value;
+    else
+      p[key] =
+        isArray && !(key === "length" && Array.isArray(p))
+          ? (plain ? !current : !Object.hasOwn(p, key))
+            ? [value]
+            : [current, value]
+          : value;
   }
 
   // {a:{y:1},"a.b":{x:2}} --> {a:{y:1,b:{x:2}}}

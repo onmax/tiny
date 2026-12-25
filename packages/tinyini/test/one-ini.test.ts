@@ -64,6 +64,15 @@ describe("one-ini", () => {
     );
   });
 
+  it("throws TypeError for a detached Uint8Array in both one-ini entries", () => {
+    const detached = new Uint8Array(4);
+    detached.buffer.transfer();
+    for (const ini of [one, one01]) {
+      expect(() => ini.parse_to_uint32array(detached)).toThrow(TypeError);
+      expect([...ini.parse_to_uint32array(new Uint8Array(0))]).toEqual([]);
+    }
+  });
+
   for (const name of ["one-ini", "one-ini-v0.1"])
     it(`${name} matches the WASM module on mutated inputs`, () => {
       expect(run("scripts/one-ini-fuzz.ts", "5000", "1", name)).toMatch(/: 0 differences$/m);
