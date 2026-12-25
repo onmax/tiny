@@ -13,168 +13,98 @@ export function setProperty(
   const path = originalPath.slice();
   const errors: ParseError[] = [];
   const root = parseTree(text, errors);
-  let parent: Node | undefined = void 0;
+  let parent: Node | undefined;
 
-  let lastSegment: Segment | undefined = void 0;
+  let lastSegment: Segment | undefined;
   while (path.length > 0) {
     lastSegment = path.pop();
     parent = findNodeAtLocation(root, path);
-    if (parent === void 0 && value !== void 0) {
-      if (typeof lastSegment === "string") {
-        value = { [lastSegment]: value };
-      } else {
-        value = [value];
-      }
-    } else {
-      break;
-    }
+    if (parent === undefined && value !== undefined) {
+      value = typeof lastSegment === "string" ? { [lastSegment]: value } : [value];
+    } else break;
   }
 
+  const json = () => JSON.stringify(value);
+  const endOf = (n: Node) => n.offset + n.length;
+  const apply = (offset: number, length: number, content: string) =>
+    withFormatting(text, { offset, length, content }, options);
   if (!parent) {
     // empty document
-    if (value === void 0) {
-      // delete
-      throw new Error("Can not delete in empty document");
-    }
-    return withFormatting(
-      text,
-      {
-        offset: root ? root.offset : 0,
-        length: root ? root.length : 0,
-        content: JSON.stringify(value),
-      },
-      options,
-    );
-  } else if (
-    parent.type === "object" &&
-    typeof lastSegment === "string" &&
-    Array.isArray(parent.children)
-  ) {
+    if (value === undefined) throw new Error("Can not delete in empty document");
+    return apply(root ? root.offset : 0, root ? root.length : 0, json());
+  }
+  const children = parent.children;
+  if (parent.type === "object" && typeof lastSegment === "string" && Array.isArray(children)) {
     const existing = findNodeAtLocation(parent, [lastSegment]);
-    if (existing !== void 0) {
-      if (value === void 0) {
+    if (existing !== undefined) {
+      if (value === undefined) {
         // delete
-        if (!existing.parent) {
-          throw new Error("Malformed AST");
-        }
-        const propertyIndex = parent.children.indexOf(existing.parent);
+        if (!existing.parent) throw new Error("Malformed AST");
+        const propertyIndex = children.indexOf(existing.parent);
         let removeBegin: number;
-        let removeEnd = existing.parent.offset + existing.parent.length;
+        let removeEnd = endOf(existing.parent);
         if (propertyIndex > 0) {
           // remove the comma of the previous node
-          let previous = parent.children[propertyIndex - 1]!;
-          removeBegin = previous.offset + previous.length;
+          removeBegin = endOf(children[propertyIndex - 1]!);
         } else {
           removeBegin = parent.offset + 1;
-          if (parent.children.length > 1) {
-            // remove the comma of the next node
-            let next = parent.children[1]!;
-            removeEnd = next.offset;
-          }
+          if (children.length > 1) removeEnd = children[1]!.offset;
         }
-        return withFormatting(
-          text,
-          { offset: removeBegin, length: removeEnd - removeBegin, content: "" },
-          options,
-        );
-      } else {
-        // set value of existing property
-        return withFormatting(
-          text,
-          { offset: existing.offset, length: existing.length, content: JSON.stringify(value) },
-          options,
-        );
+        return apply(removeBegin, removeEnd - removeBegin, "");
       }
-    } else {
-      if (value === void 0) {
-        // delete
-        return []; // property does not exist, nothing to do
-      }
-      const newProperty = `${JSON.stringify(lastSegment)}: ${JSON.stringify(value)}`;
-      const index = options.getInsertionIndex
-        ? options.getInsertionIndex(parent.children.map((p) => p.children![0]!.value))
-        : parent.children.length;
-      let edit: Edit;
-      if (index > 0) {
-        let previous = parent.children[index - 1]!;
-        edit = { offset: previous.offset + previous.length, length: 0, content: "," + newProperty };
-      } else if (parent.children.length === 0) {
-        edit = { offset: parent.offset + 1, length: 0, content: newProperty };
-      } else {
-        edit = { offset: parent.offset + 1, length: 0, content: newProperty + "," };
-      }
-      return withFormatting(text, edit, options);
+      // set value of existing property
+      return apply(existing.offset, existing.length, json());
     }
-  } else if (
-    parent.type === "array" &&
-    typeof lastSegment === "number" &&
-    Array.isArray(parent.children)
-  ) {
+    if (value === undefined) return []; // property does not exist, nothing to do
+    const newProperty = `${JSON.stringify(lastSegment)}: ${json()}`;
+    const index = options.getInsertionIndex
+      ? options.getInsertionIndex(children.map((p) => p.children![0]!.value))
+      : children.length;
+    return index > 0
+      ? apply(endOf(children[index - 1]!), 0, "," + newProperty)
+      : apply(parent.offset + 1, 0, children.length === 0 ? newProperty : newProperty + ",");
+  }
+  if (parent.type === "array" && typeof lastSegment === "number" && Array.isArray(children)) {
     const insertIndex = lastSegment;
     if (insertIndex === -1) {
       // Insert
-      const newProperty = `${JSON.stringify(value)}`;
-      let edit: Edit;
-      if (parent.children.length === 0) {
-        edit = { offset: parent.offset + 1, length: 0, content: newProperty };
-      } else {
-        const previous = parent.children[parent.children.length - 1]!;
-        edit = { offset: previous.offset + previous.length, length: 0, content: "," + newProperty };
-      }
-      return withFormatting(text, edit, options);
-    } else if (value === void 0 && parent.children.length >= 0) {
+      const newProperty = `${json()}`;
+      return children.length === 0
+        ? apply(parent.offset + 1, 0, newProperty)
+        : apply(endOf(children[children.length - 1]!), 0, "," + newProperty);
+    }
+    if (value === undefined && children.length >= 0) {
       // Removal
       const removalIndex = lastSegment;
-      const toRemove = parent.children[removalIndex]!;
-      let edit: Edit;
-      if (parent.children.length === 1) {
-        // only item
-        edit = { offset: parent.offset + 1, length: parent.length - 2, content: "" };
-      } else if (parent.children.length - 1 === removalIndex) {
-        // last item
-        let previous = parent.children[removalIndex - 1]!;
-        let offset = previous.offset + previous.length;
-        let parentEndOffset = parent.offset + parent.length;
-        edit = { offset, length: parentEndOffset - 2 - offset, content: "" };
-      } else {
-        edit = {
-          offset: toRemove.offset,
-          length: parent.children[removalIndex + 1]!.offset - toRemove.offset,
-          content: "",
-        };
+      const toRemove = children[removalIndex]!;
+      if (children.length === 1) return apply(parent.offset + 1, parent.length - 2, "");
+      if (children.length - 1 === removalIndex) {
+        const offset = endOf(children[removalIndex - 1]!);
+        return apply(offset, endOf(parent) - 2 - offset, "");
       }
-      return withFormatting(text, edit, options);
-    } else if (value !== void 0) {
-      let edit: Edit;
-      const newProperty = `${JSON.stringify(value)}`;
-
-      if (!options.isArrayInsertion && parent.children.length > lastSegment) {
-        const toModify = parent.children[lastSegment]!;
-
-        edit = { offset: toModify.offset, length: toModify.length, content: newProperty };
-      } else if (parent.children.length === 0 || lastSegment === 0) {
-        edit = {
-          offset: parent.offset + 1,
-          length: 0,
-          content: parent.children.length === 0 ? newProperty : newProperty + ",",
-        };
-      } else {
-        const index = lastSegment > parent.children.length ? parent.children.length : lastSegment;
-        const previous = parent.children[index - 1]!;
-        edit = { offset: previous.offset + previous.length, length: 0, content: "," + newProperty };
+      return apply(toRemove.offset, children[removalIndex + 1]!.offset - toRemove.offset, "");
+    }
+    if (value !== undefined) {
+      const newProperty = `${json()}`;
+      if (!options.isArrayInsertion && children.length > lastSegment) {
+        const toModify = children[lastSegment]!;
+        return apply(toModify.offset, toModify.length, newProperty);
       }
-
-      return withFormatting(text, edit, options);
-    } else {
-      throw new Error(
-        `Can not ${value === void 0 ? "remove" : options.isArrayInsertion ? "insert" : "modify"} Array index ${insertIndex} as length is not sufficient`,
+      if (children.length === 0 || lastSegment === 0)
+        return apply(parent.offset + 1, 0, children.length === 0 ? newProperty : newProperty + ",");
+      return apply(
+        endOf(children[Math.min(lastSegment, children.length) - 1]!),
+        0,
+        "," + newProperty,
       );
     }
-  } else {
     throw new Error(
-      `Can not add ${typeof lastSegment !== "number" ? "index" : "property"} to parent of type ${parent.type}`,
+      `Can not ${value === undefined ? "remove" : options.isArrayInsertion ? "insert" : "modify"} Array index ${insertIndex} as length is not sufficient`,
     );
   }
+  throw new Error(
+    `Can not add ${typeof lastSegment !== "number" ? "index" : "property"} to parent of type ${parent.type}`,
+  );
 }
 
 function withFormatting(text: string, edit: Edit, options: ModificationOptions): Edit[] {

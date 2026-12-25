@@ -31,8 +31,8 @@ const DEFAULT: ParseOptions = { allowTrailingComma: false };
 /** For a given offset, evaluates the location in the JSON document. */
 export function getLocation(text: string, position: number): Location {
   const segments: Segment[] = [];
-  const earlyReturnException = new Object();
-  let previousNode: NodeImpl | undefined = undefined;
+  const earlyReturnException = {};
+  let previousNode: NodeImpl | undefined;
   const previousNodeInst: NodeImpl = {
     value: {},
     offset: 0,
@@ -41,52 +41,50 @@ export function getLocation(text: string, position: number): Location {
     parent: undefined,
   };
   let isAtPropertyKey = false;
-  function setPreviousNode(value: string, offset: number, length: number, type: NodeType) {
-    previousNodeInst.value = value;
-    previousNodeInst.offset = offset;
-    previousNodeInst.length = length;
-    previousNodeInst.type = type;
-    previousNodeInst.colonOffset = undefined;
-    previousNode = previousNodeInst;
-  }
+  const setPreviousNode = (value: string, offset: number, length: number, type: NodeType) => {
+    previousNode = Object.assign(previousNodeInst, {
+      value,
+      offset,
+      length,
+      type,
+      colonOffset: undefined,
+    });
+  };
+  const stop = (at: number) => {
+    if (position <= at) throw earlyReturnException;
+  };
+  const onBegin = (seg: string | number, offset: number) => {
+    stop(offset);
+    previousNode = undefined;
+    if (seg === "") isAtPropertyKey = position > offset;
+    segments.push(seg);
+  };
+  const onEnd = (offset: number) => {
+    stop(offset);
+    previousNode = undefined;
+    segments.pop();
+  };
   try {
     walk(
       text,
       {
-        onObjectBegin: (offset: number) => {
-          if (position <= offset) throw earlyReturnException;
-          previousNode = undefined;
-          isAtPropertyKey = position > offset;
-          segments.push("");
-        },
+        onObjectBegin: (offset: number) => onBegin("", offset),
         onObjectProperty: (name: string, offset: number, length: number) => {
           if (position < offset) throw earlyReturnException;
           setPreviousNode(name, offset, length, "property");
           segments[segments.length - 1] = name;
-          if (position <= offset + length) throw earlyReturnException;
+          stop(offset + length);
         },
-        onObjectEnd: (offset: number) => {
-          if (position <= offset) throw earlyReturnException;
-          previousNode = undefined;
-          segments.pop();
-        },
-        onArrayBegin: (offset: number) => {
-          if (position <= offset) throw earlyReturnException;
-          previousNode = undefined;
-          segments.push(0);
-        },
-        onArrayEnd: (offset: number) => {
-          if (position <= offset) throw earlyReturnException;
-          previousNode = undefined;
-          segments.pop();
-        },
+        onObjectEnd: onEnd,
+        onArrayBegin: (offset: number) => onBegin(0, offset),
+        onArrayEnd: onEnd,
         onLiteralValue: (value: any, offset: number, length: number) => {
           if (position < offset) throw earlyReturnException;
           setPreviousNode(value, offset, length, getNodeType(value));
-          if (position <= offset + length) throw earlyReturnException;
+          stop(offset + length);
         },
         onSeparator: (sep: string, offset: number) => {
-          if (position <= offset) throw earlyReturnException;
+          stop(offset);
           if (sep === ":" && previousNode && previousNode.type === "property") {
             previousNode.colonOffset = offset;
             isAtPropertyKey = false;
@@ -129,6 +127,20 @@ export function parse(
   errors: ParseError[] = [],
   options: ParseOptions = DEFAULT,
 ): any {
+  if (
+    typeof text === "string" &&
+    text.length > 1024 &&
+    !text.includes("__proto__") &&
+    !text.includes("\\u")
+  ) {
+    const ds = Object.getOwnPropertyDescriptors(Object.prototype);
+    let clean = true;
+    for (const k in ds) if (k !== "__proto__" && !ds[k]!.writable) clean = false;
+    if (clean)
+      try {
+        return JSON.parse(text);
+      } catch {}
+  }
   let currentProperty: string | null = null;
   let currentParent: any = [];
   const previousParents: any[] = [];
@@ -137,32 +149,25 @@ export function parse(
     if (Array.isArray(currentParent)) currentParent.push(value);
     else if (currentProperty !== null) currentParent[currentProperty] = value;
   }
+  function open(next: unknown) {
+    onValue(next);
+    previousParents.push(currentParent);
+    currentParent = next;
+    currentProperty = null;
+  }
+  const close = () => {
+    currentParent = previousParents.pop();
+  };
   walk(
     text,
     {
-      onObjectBegin: () => {
-        const object = {};
-        onValue(object);
-        previousParents.push(currentParent);
-        currentParent = object;
-        currentProperty = null;
-      },
+      onObjectBegin: () => open({}),
       onObjectProperty: (name: string) => {
         currentProperty = name;
       },
-      onObjectEnd: () => {
-        currentParent = previousParents.pop();
-      },
-      onArrayBegin: () => {
-        const array: unknown[] = [];
-        onValue(array);
-        previousParents.push(currentParent);
-        currentParent = array;
-        currentProperty = null;
-      },
-      onArrayEnd: () => {
-        currentParent = previousParents.pop();
-      },
+      onObjectEnd: close,
+      onArrayBegin: () => open([]),
+      onArrayEnd: close,
       onLiteralValue: onValue,
       onError: (error: ParseErrorCode, offset: number, length: number) => {
         errors.push({ error, offset, length });
@@ -198,55 +203,29 @@ export function parseTree(
     currentParent.children!.push(valueNode);
     return valueNode;
   }
+  const openNode = (type: NodeType, offset: number) => {
+    currentParent = onValue({ type, offset, length: -1, parent: currentParent, children: [] });
+  };
+  const closeNode = (offset: number, length: number) => {
+    currentParent.length = offset + length - currentParent.offset;
+    currentParent = currentParent.parent!;
+    ensurePropertyComplete(offset + length);
+  };
   walk(
     text,
     {
-      onObjectBegin: (offset: number) => {
-        currentParent = onValue({
-          type: "object",
-          offset,
-          length: -1,
-          parent: currentParent,
-          children: [],
-        });
-      },
+      onObjectBegin: (offset: number) => openNode("object", offset),
       onObjectProperty: (name: string, offset: number, length: number) => {
-        currentParent = onValue({
-          type: "property",
-          offset,
-          length: -1,
-          parent: currentParent,
-          children: [],
-        });
-        currentParent.children!.push({
-          type: "string",
-          value: name,
-          offset,
-          length,
-          parent: currentParent,
-        });
+        openNode("property", offset);
+        onValue({ type: "string", value: name, offset, length, parent: currentParent });
       },
       onObjectEnd: (offset: number, length: number) => {
         // In case a property's value is missing, it ends here.
         ensurePropertyComplete(offset + length);
-        currentParent.length = offset + length - currentParent.offset;
-        currentParent = currentParent.parent!;
-        ensurePropertyComplete(offset + length);
+        closeNode(offset, length);
       },
-      onArrayBegin: (offset: number) => {
-        currentParent = onValue({
-          type: "array",
-          offset,
-          length: -1,
-          parent: currentParent,
-          children: [],
-        });
-      },
-      onArrayEnd: (offset: number, length: number) => {
-        currentParent.length = offset + length - currentParent.offset;
-        currentParent = currentParent.parent!;
-        ensurePropertyComplete(offset + length);
-      },
+      onArrayBegin: (offset: number) => openNode("array", offset),
+      onArrayEnd: closeNode,
       onLiteralValue: (value: any, offset: number, length: number) => {
         onValue({ type: getNodeType(value), offset, length, parent: currentParent, value });
         ensurePropertyComplete(offset + length);
@@ -271,34 +250,21 @@ export function parseTree(
 
 /** Finds the node at the given path in a tree. */
 export function findNodeAtLocation(root: Node | undefined, path: JSONPath): Node | undefined {
-  if (!root) return undefined;
   let node = root;
   for (const segment of path) {
+    const children = node?.children;
+    if (!Array.isArray(children)) return undefined;
     if (typeof segment === "string") {
-      if (node.type !== "object" || !Array.isArray(node.children)) return undefined;
-      let found = false;
-      for (const propertyNode of node.children) {
-        if (
-          Array.isArray(propertyNode.children) &&
-          propertyNode.children[0]!.value === segment &&
-          propertyNode.children.length === 2
-        ) {
-          node = propertyNode.children[1]!;
-          found = true;
-          break;
-        }
-      }
-      if (!found) return undefined;
+      if (node!.type !== "object") return undefined;
+      const prop = children.find(
+        (p) =>
+          Array.isArray(p.children) && p.children[0]!.value === segment && p.children.length === 2,
+      );
+      if (!prop) return undefined;
+      node = prop.children![1]!;
     } else {
-      const index = segment;
-      if (
-        node.type !== "array" ||
-        index < 0 ||
-        !Array.isArray(node.children) ||
-        index >= node.children.length
-      )
-        return undefined;
-      node = node.children[index]!;
+      if (node!.type !== "array" || segment < 0 || segment >= children.length) return undefined;
+      node = children[segment]!;
     }
   }
   return node;
@@ -306,11 +272,12 @@ export function findNodeAtLocation(root: Node | undefined, path: JSONPath): Node
 
 /** The path of a node in its tree. */
 export function getNodePath(node: Node): JSONPath {
-  if (!node.parent || !node.parent.children) return [];
-  const path = getNodePath(node.parent);
-  if (node.parent.type === "property") path.push(node.parent.children[0]!.value);
-  else if (node.parent.type === "array") {
-    const index = node.parent.children.indexOf(node);
+  const parent = node.parent;
+  if (!parent?.children) return [];
+  const path = getNodePath(parent);
+  if (parent.type === "property") path.push(parent.children[0]!.value);
+  else if (parent.type === "array") {
+    const index = parent.children.indexOf(node);
     if (index !== -1) path.push(index);
   }
   return path;
@@ -380,7 +347,10 @@ export function visit(text: string, visitor: JSONVisitor, options: ParseOptions 
 // `visit`, where with `light` the callbacks only get the value, offset and
 // length: all that parse, parseTree and getLocation read.
 function walk(text: string, visitor: JSONVisitor, options: ParseOptions, light: boolean): boolean {
-  const scanner = createScanner(text, false);
+  const disallowComments = options && options.disallowComments;
+  const allowTrailingComma = options && options.allowTrailingComma;
+  const commentFn = visitor.onComment;
+  const scanner = createScanner(text, !disallowComments && !commentFn ? 3 : 2);
   const jsonPath: JSONPath = [];
   // jsonc-parser makes a new one for each call; each reads the path when called.
   const pathSupplier = () => jsonPath.slice();
@@ -393,28 +363,20 @@ function walk(text: string, visitor: JSONVisitor, options: ParseOptions, light: 
   const line = scanner.getTokenStartLine;
   const character = scanner.getTokenStartCharacter;
   /* eslint-enable typescript/unbound-method */
-  const noArg = (fn?: (...args: any[]) => void) =>
-    fn
-      ? () => suppressedCallbacks === 0 && fn(offset(), length(), line(), character())
-      : () => true;
-  const oneArg = (fn?: (...args: any[]) => void) =>
+  const noop = () => true;
+  const oneArg = (fn?: (...args: any[]) => void, withPath?: boolean) =>
     !fn
-      ? () => true
-      : light
-        ? (arg: unknown) => fn(arg, offset(), length())
-        : (arg: unknown) =>
-            suppressedCallbacks === 0 && fn(arg, offset(), length(), line(), character());
-  const oneArgWithPath = (fn?: (...args: any[]) => void) =>
-    !fn
-      ? () => true
+      ? noop
       : light
         ? (arg: unknown) => fn(arg, offset(), length())
         : (arg: unknown) =>
             suppressedCallbacks === 0 &&
-            fn(arg, offset(), length(), line(), character(), pathSupplier);
+            (withPath
+              ? fn(arg, offset(), length(), line(), character(), pathSupplier)
+              : fn(arg, offset(), length(), line(), character()));
   const begin = (fn?: (...args: any[]) => boolean | void) =>
     !fn
-      ? () => true
+      ? noop
       : light
         ? () => fn(offset(), length())
         : () => {
@@ -424,7 +386,7 @@ function walk(text: string, visitor: JSONVisitor, options: ParseOptions, light: 
           };
   const end = (fn?: (...args: any[]) => void) =>
     !fn
-      ? () => true
+      ? noop
       : light
         ? () => fn(offset(), length())
         : () => {
@@ -433,42 +395,24 @@ function walk(text: string, visitor: JSONVisitor, options: ParseOptions, light: 
           };
 
   const onObjectBegin = begin(visitor.onObjectBegin);
-  const onObjectProperty = oneArgWithPath(visitor.onObjectProperty);
+  const onObjectProperty = oneArg(visitor.onObjectProperty, true);
   const onObjectEnd = end(visitor.onObjectEnd);
   const onArrayBegin = begin(visitor.onArrayBegin);
   const onArrayEnd = end(visitor.onArrayEnd);
-  const onLiteralValue = oneArgWithPath(visitor.onLiteralValue);
+  const onLiteralValue = oneArg(visitor.onLiteralValue, true);
   const onSeparator = oneArg(visitor.onSeparator);
-  const onComment = noArg(visitor.onComment);
+  const onComment = commentFn
+    ? () => suppressedCallbacks === 0 && commentFn(offset(), length(), line(), character())
+    : noop;
   const onError = oneArg(visitor.onError);
 
-  const disallowComments = options && options.disallowComments;
-  const allowTrailingComma = options && options.allowTrailingComma;
-
+  let tok = 17;
   function scanNext(): number {
     for (;;) {
       const token = scanner.scan();
-      // Scan errors 4, 5, 3, 1, 2, 6 are parse errors 14, 15, 13, 11, 12, 16.
-      switch (scanner.getTokenError()) {
-        case 4:
-          handleError(14);
-          break;
-        case 5:
-          handleError(15);
-          break;
-        case 3:
-          handleError(13);
-          break;
-        case 1:
-          if (!disallowComments) handleError(11);
-          break;
-        case 2:
-          handleError(12);
-          break;
-        case 6:
-          handleError(16);
-          break;
-      }
+      // Scan errors 1..6 are parse errors 11..16.
+      const err = scanner.getTokenError();
+      if (err && (err !== 1 || !disallowComments)) handleError(err + 10);
       switch (token) {
         case 12:
         case 13:
@@ -478,47 +422,28 @@ function walk(text: string, visitor: JSONVisitor, options: ParseOptions, light: 
         case 16:
           handleError(1); /* InvalidSymbol */
           break;
-        case 15:
-        case 14:
-          break;
         default:
-          return token;
+          return (tok = token);
       }
     }
   }
 
-  // Reports the error, then skips tokens until one in `skipUntil`, or past one in `skipUntilAfter`.
-  function handleError(
-    error: number,
-    skipUntilAfter: number[] = [],
-    skipUntil: number[] = [],
-  ): void {
+  // Reports the error, then skips tokens until one in `skip` (or past it when `after` is true).
+  function handleError(error: number, skip?: number[], after?: boolean): void {
     onError(error);
-    if (skipUntilAfter.length + skipUntil.length > 0) {
-      let token: number = scanner.getToken();
-      while (token !== 17) {
-        if (skipUntilAfter.indexOf(token) !== -1) {
-          scanNext();
+    if (skip) {
+      while (tok !== 17) {
+        if (skip.includes(tok)) {
+          if (after) scanNext();
           break;
-        } else if (skipUntil.indexOf(token) !== -1) break;
-        token = scanNext();
+        }
+        scanNext();
       }
     }
-  }
-
-  function parseString(isValue: boolean): boolean {
-    const value = scanner.getTokenValue();
-    if (isValue) onLiteralValue(value);
-    else {
-      onObjectProperty(value);
-      jsonPath.push(value);
-    }
-    scanNext();
-    return true;
   }
 
   function parseLiteral(): boolean {
-    switch (scanner.getToken()) {
+    switch (tok) {
       case 11: {
         let value = Number(scanner.getTokenValue());
         if (isNaN(value)) {
@@ -545,17 +470,19 @@ function walk(text: string, visitor: JSONVisitor, options: ParseOptions, light: 
   }
 
   function parseProperty(): boolean {
-    if (scanner.getToken() !== 10) {
-      handleError(3 /* PropertyNameExpected */, [], [2, 5]);
+    if (tok !== 10) {
+      handleError(3 /* PropertyNameExpected */, [2, 5]);
       return false;
     }
-    parseString(false);
-    if (scanner.getToken() === 6) {
+    const key = scanner.getTokenValue();
+    onObjectProperty(key);
+    if (!light) jsonPath.push(key);
+    if (scanNext() === 6) {
       onSeparator(":");
       scanNext();
-      if (!parseValue()) handleError(4 /* ValueExpected */, [], [2, 5]);
-    } else handleError(5 /* ColonExpected */, [], [2, 5]);
-    jsonPath.pop();
+      if (!parseValue()) handleError(4 /* ValueExpected */, [2, 5]);
+    } else handleError(5 /* ColonExpected */, [2, 5]);
+    if (!light) jsonPath.pop();
     return true;
   }
 
@@ -563,18 +490,17 @@ function walk(text: string, visitor: JSONVisitor, options: ParseOptions, light: 
     onObjectBegin();
     scanNext();
     let needsComma = false;
-    while (scanner.getToken() !== 2 && scanner.getToken() !== 17) {
-      if (scanner.getToken() === 5) {
-        if (!needsComma) handleError(4, [], []);
+    while (tok !== 2 && tok !== 17) {
+      if (tok === 5) {
+        if (!needsComma) handleError(4);
         onSeparator(",");
-        scanNext();
-        if (scanner.getToken() === 2 && allowTrailingComma) break;
-      } else if (needsComma) handleError(6 /* CommaExpected */, [], []);
-      if (!parseProperty()) handleError(4, [], [2, 5]);
+        if (scanNext() === 2 && allowTrailingComma) break;
+      } else if (needsComma) handleError(6 /* CommaExpected */);
+      if (!parseProperty()) handleError(4, [2, 5]);
       needsComma = true;
     }
     onObjectEnd();
-    if (scanner.getToken() !== 2) handleError(7 /* CloseBraceExpected */, [2], []);
+    if (tok !== 2) handleError(7 /* CloseBraceExpected */, [2], true);
     else scanNext();
     return true;
   }
@@ -582,53 +508,55 @@ function walk(text: string, visitor: JSONVisitor, options: ParseOptions, light: 
   function parseArray(): boolean {
     onArrayBegin();
     scanNext();
-    let isFirstElement = true;
+    let index = 0;
     let needsComma = false;
-    while (scanner.getToken() !== 4 && scanner.getToken() !== 17) {
-      if (scanner.getToken() === 5) {
-        if (!needsComma) handleError(4, [], []);
+    while (tok !== 4 && tok !== 17) {
+      if (tok === 5) {
+        if (!needsComma) handleError(4);
         onSeparator(",");
-        scanNext();
-        if (scanner.getToken() === 4 && allowTrailingComma) break;
-      } else if (needsComma) handleError(6, [], []);
-      if (isFirstElement) {
-        jsonPath.push(0);
-        isFirstElement = false;
-      } else (jsonPath[jsonPath.length - 1] as number)++;
-      if (!parseValue()) handleError(4, [], [4, 5]);
+        if (scanNext() === 4 && allowTrailingComma) break;
+      } else if (needsComma) handleError(6);
+      if (!light) {
+        if (index === 0) jsonPath.push(0);
+        else jsonPath[jsonPath.length - 1] = index;
+        index++;
+      }
+      if (!parseValue()) handleError(4, [4, 5]);
       needsComma = true;
     }
     onArrayEnd();
-    if (!isFirstElement) jsonPath.pop();
-    if (scanner.getToken() !== 4) handleError(8 /* CloseBracketExpected */, [4], []);
+    if (!light && index > 0) jsonPath.pop();
+    if (tok !== 4) handleError(8 /* CloseBracketExpected */, [4], true);
     else scanNext();
     return true;
   }
 
   function parseValue(): boolean {
-    switch (scanner.getToken()) {
+    switch (tok) {
       case 3:
         return parseArray();
       case 1:
         return parseObject();
       case 10:
-        return parseString(true);
+        onLiteralValue(scanner.getTokenValue());
+        scanNext();
+        return true;
       default:
         return parseLiteral();
     }
   }
 
   scanNext();
-  if (scanner.getToken() === 17) {
+  if (tok === 17) {
     if (options.allowEmptyContent) return true;
-    handleError(4, [], []);
+    handleError(4);
     return false;
   }
   if (!parseValue()) {
-    handleError(4, [], []);
+    handleError(4);
     return false;
   }
-  if (scanner.getToken() !== 17) handleError(9 /* EndOfFileExpected */, [], []);
+  if (tok !== 17) handleError(9 /* EndOfFileExpected */);
   return true;
 }
 
@@ -662,18 +590,7 @@ export function stripComments(text: string, replaceCh?: string): string {
 }
 
 export function getNodeType(value: any): NodeType {
-  switch (typeof value) {
-    case "boolean":
-      return "boolean";
-    case "number":
-      return "number";
-    case "string":
-      return "string";
-    case "object":
-      if (!value) return "null";
-      if (Array.isArray(value)) return "array";
-      return "object";
-    default:
-      return "null";
-  }
+  const t = typeof value;
+  if (t === "boolean" || t === "number" || t === "string") return t;
+  return value && t === "object" ? (Array.isArray(value) ? "array" : "object") : "null";
 }

@@ -35,9 +35,28 @@ describe("jsonc-parser", () => {
   });
 
   it('assigns "__proto__", so it sets the prototype', () => {
-    const value = ours.parse('{"__proto__": {"polluted": 1}}');
-    expect(Object.hasOwn(value, "__proto__")).toBe(false);
-    expect(value.polluted).toBe(1);
+    const pad = " ".repeat(1030);
+    for (const prefix of ["", pad]) {
+      for (const text of [
+        '{"__proto__": {"polluted": 1}}',
+        '{"\\u005f_proto__": {"polluted": 1}}',
+      ]) {
+        const value = ours.parse(prefix + text);
+        expect(Object.hasOwn(value, "__proto__")).toBe(false);
+        expect(value.polluted).toBe(1);
+      }
+    }
+    Object.defineProperty(Object.prototype, "__tinyjson5_ro__", {
+      value: 1,
+      writable: false,
+      configurable: true,
+    });
+    try {
+      for (const prefix of ["", pad])
+        expect(() => ours.parse(prefix + '{"__tinyjson5_ro__": 2}')).toThrow(TypeError);
+    } finally {
+      delete (Object.prototype as Record<string, unknown>).__tinyjson5_ro__;
+    }
   });
 
   it("indents by 200 characters with undefined, as its table runs out at 199", () => {
@@ -108,6 +127,19 @@ describe("jsonc-parser", () => {
     expect(() => ours.applyEdits("abcde", edits.concat(edits))).toThrow("Overlapping edit");
   });
 
+  it("matches modify when inserting undefined or non-JSON values into an array", () => {
+    const opts = { formattingOptions: { insertSpaces: true, tabSize: 2 } };
+    for (const [text, path, value] of [
+      ["[]", [-1], undefined],
+      ["[1]", [-1], undefined],
+      ["[]", [0], () => {}],
+      ["[1]", [0], Symbol("x")],
+    ] as const)
+      expect(ours.modify(text, [...path], value, opts)).toEqual(
+        theirs.modify(text, [...path], value, opts),
+      );
+  });
+
   it("names error codes without reading the exported enum", () => {
     const codes = ours.ParseErrorCode as Record<number, string>;
     const name = codes[1];
@@ -123,5 +155,35 @@ describe("jsonc-parser", () => {
     const scanner = ours.createScanner("1");
     scanner.setPosition(NaN);
     expect(scanner.scan()).toBe(11);
+  });
+
+  it("captures visitor callbacks once and invokes them unbound", () => {
+    const makeVisitor = (log: string[]) => {
+      const visitor: Omit<ours.JSONVisitor, "onError"> = {
+        onComment(this: unknown, offset, length) {
+          log.push(`comment:${this === undefined}:${offset}:${length}`);
+          delete visitor.onComment;
+        },
+        onSeparator(this: unknown, char) {
+          log.push(`sep:${this === undefined}:${char}`);
+          delete visitor.onSeparator;
+        },
+        onObjectProperty(this: unknown, prop) {
+          log.push(`prop:${this === undefined}:${prop}`);
+          delete visitor.onObjectProperty;
+        },
+        onLiteralValue(this: unknown, val) {
+          log.push(`lit:${this === undefined}:${String(val)}`);
+          delete visitor.onLiteralValue;
+        },
+      };
+      return visitor;
+    };
+    const oursLog: string[] = [];
+    const theirsLog: string[] = [];
+    ours.visit('/*a*/ /*b*/ {"x": 1, "y": 2}', makeVisitor(oursLog));
+    theirs.visit('/*a*/ /*b*/ {"x": 1, "y": 2}', makeVisitor(theirsLog));
+    expect(oursLog).toEqual(theirsLog);
+    expect(oursLog.filter((entry) => entry.startsWith("comment:")).length).toBe(2);
   });
 });

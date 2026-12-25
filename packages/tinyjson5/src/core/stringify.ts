@@ -3,7 +3,7 @@
 // be a quote, lone surrogates are escaped, and replacer lists, arrays,
 // toJSON5 and toJSON are read once, as JSON.stringify reads them.
 import { json5, lean, setMode, v1, type Mode } from "./mode.ts";
-import { ESCAPES, isIdContinue, isIdStart } from "./unicode.ts";
+import { ESCAPES, formatChar, isIdContinue, isIdStart } from "./unicode.ts";
 
 export type Replacer = (this: any, key: string, value: any) => any;
 
@@ -47,11 +47,13 @@ function write(value: any, replacer: any, space: any): string | undefined {
   } else if (Array.isArray(replacer)) {
     const keys = new Set<string>();
     const add = (v: unknown) => {
-      let item: string | undefined;
-      if (typeof v === "string") item = v;
-      else if (typeof v === "number" || v instanceof String || v instanceof Number)
-        item = String(v);
-      if (item !== undefined) keys.add(item);
+      if (
+        typeof v === "string" ||
+        typeof v === "number" ||
+        v instanceof String ||
+        v instanceof Number
+      )
+        keys.add(String(v));
     };
     // JSON.stringify reads a replacer list by index, up to the length it
     // had, converting each item before it reads the next. json5 2 iterates it.
@@ -84,11 +86,13 @@ function write(value: any, replacer: any, space: any): string | undefined {
         value = json5 ? value.toJSON(String(key)) : Reflect.apply(method, value, [String(key)]);
     }
     if (replacerFunc) value = replacerFunc.call(holder, String(key), value);
-    if (value instanceof Number) value = Number(value);
-    else if (value instanceof String) value = String(value);
-    else if (value instanceof Boolean)
-      value = json5 ? value.valueOf() : Boolean.prototype.valueOf.call(value);
-    else if (lean && value instanceof BigInt) value = BigInt.prototype.valueOf.call(value);
+    if (value && typeof value === "object") {
+      if (value instanceof Number) value = Number(value);
+      else if (value instanceof String) value = String(value);
+      else if (value instanceof Boolean)
+        value = json5 ? value.valueOf() : Boolean.prototype.valueOf.call(value);
+      else if (lean && value instanceof BigInt) value = BigInt.prototype.valueOf.call(value);
+    }
 
     switch (typeof value) {
       case "string":
@@ -193,24 +197,19 @@ function escape(value: string, quote: number): string {
   for (let i = 0; i < value.length; i++) {
     const c = value.charCodeAt(i);
     let replacement: string;
-    if (c === quote) replacement = quote === 39 ? "\\'" : '\\"';
-    else if (c === 92) replacement = "\\\\";
-    else if (c === 0x2028) replacement = "\\u2028";
-    else if (c === 0x2029) replacement = "\\u2029";
-    // A lone surrogate is escaped, as JSON.stringify escapes it: one that
-    // doesn't start, or end, a code point above U+FFFF.
-    else if (
+    if (c === 0) {
+      // json5 1.0.2 writes "\0" even before a digit, which then reads back as an octal escape.
+      const next = value.charCodeAt(i + 1);
+      replacement = !v1 && next >= 48 && next <= 57 ? "\\x00" : "\\0";
+    } else if (
       lean &&
       (c & 0xf800) === 0xd800 &&
       !(value.codePointAt(c < 0xdc00 ? i : i - 1)! > 0xffff)
     )
       replacement = "\\u" + c.toString(16);
-    else if (c >= 32) continue;
-    else if (c === 0) {
-      // json5 1.0.2 writes "\0" even before a digit, which then reads back as an octal escape.
-      const next = value.charCodeAt(i + 1);
-      replacement = !v1 && next >= 48 && next <= 57 ? "\\x00" : "\\0";
-    } else replacement = ESCAPES[value[i]!] ?? "\\x" + c.toString(16).padStart(2, "0");
+    else if (c < 32 || c === quote || c === 92 || c === 0x2028 || c === 0x2029)
+      replacement = formatChar(value[i]!);
+    else continue;
     out += value.slice(start, i) + replacement;
     start = i + 1;
   }

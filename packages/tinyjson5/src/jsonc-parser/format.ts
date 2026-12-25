@@ -12,31 +12,20 @@ export function format(
   range: Range | undefined,
   options: FormattingOptions,
 ): Edit[] {
-  let initialIndentLevel: number;
-  let formatText: string;
-  let formatTextStart: number;
-  let rangeStart: number;
-  let rangeEnd: number;
+  let initialIndentLevel = 0;
+  let formatText = documentText;
+  let formatTextStart = 0;
+  let rangeStart = 0;
+  let rangeEnd = documentText.length;
   if (range) {
     rangeStart = range.offset;
     rangeEnd = rangeStart + range.length;
-
     formatTextStart = rangeStart;
-    while (formatTextStart > 0 && !isEOL(documentText, formatTextStart - 1)) {
-      formatTextStart--;
-    }
+    while (formatTextStart > 0 && !isEOL(documentText, formatTextStart - 1)) formatTextStart--;
     let endOffset = rangeEnd;
-    while (endOffset < documentText.length && !isEOL(documentText, endOffset)) {
-      endOffset++;
-    }
+    while (endOffset < documentText.length && !isEOL(documentText, endOffset)) endOffset++;
     formatText = documentText.substring(formatTextStart, endOffset);
     initialIndentLevel = computeIndentLevel(formatText, options);
-  } else {
-    formatText = documentText;
-    initialIndentLevel = 0;
-    formatTextStart = 0;
-    rangeStart = 0;
-    rangeEnd = documentText.length;
   }
   const eol = getEOL(options, documentText);
   const eolFastPathSupported = eol === "\n" || eol === "\r" || eol === "\r\n";
@@ -45,33 +34,21 @@ export function format(
   let numberLineBreaks = 0;
 
   let indentLevel = 0;
-  let indentValue: string;
-  if (options.insertSpaces) {
-    indentValue =
-      cachedSpaces[options.tabSize || 4] ?? repeat(cachedSpaces[1]!, options.tabSize || 4);
-  } else {
-    indentValue = "\t";
-  }
+  const indentValue = options.insertSpaces
+    ? (cachedSpaces[options.tabSize || 4] ?? repeat(" ", options.tabSize || 4))
+    : "\t";
   const indentType = indentValue === "\t" ? "\t" : " ";
 
   let scanner = createScanner(formatText, false);
   let hasError = false;
 
   function newLinesAndIndent(): string {
-    if (numberLineBreaks > 1) {
-      return repeat(eol, numberLineBreaks) + repeat(indentValue, initialIndentLevel + indentLevel);
-    }
-
-    const amountOfSpaces = indentValue.length * (initialIndentLevel + indentLevel);
-
-    if (!eolFastPathSupported || amountOfSpaces > maxCachedValues) {
-      return eol + repeat(indentValue, initialIndentLevel + indentLevel);
-    }
-
-    if (amountOfSpaces <= 0) {
-      return eol;
-    }
-
+    const total = initialIndentLevel + indentLevel;
+    if (numberLineBreaks > 1) return repeat(eol, numberLineBreaks) + repeat(indentValue, total);
+    const amountOfSpaces = indentValue.length * total;
+    if (!eolFastPathSupported || amountOfSpaces > maxCachedValues)
+      return eol + repeat(indentValue, total);
+    if (amountOfSpaces <= 0) return eol;
     // jsonc-parser looks up index 200 too, just past the end of its table.
     if (amountOfSpaces < maxCachedValues)
       lineIndents[amountOfSpaces] ??= eol + indentType.repeat(amountOfSpaces);
@@ -83,11 +60,7 @@ export function format(
     numberLineBreaks = 0;
 
     while (token === 15 /* Trivia */ || token === 14 /* LineBreakTrivia */) {
-      if (token === 14 /* LineBreakTrivia */ && options.keepLines) {
-        numberLineBreaks += 1;
-      } else if (token === 14 /* LineBreakTrivia */) {
-        numberLineBreaks = 1;
-      }
+      if (token === 14) numberLineBreaks = options.keepLines ? numberLineBreaks + 1 : 1;
       token = scanner.scan();
     }
     hasError = token === 16 /* Unknown */ || scanner.getTokenError() !== 0; /* None */
@@ -104,22 +77,14 @@ export function format(
     }
   }
 
+  const tokenStart = () => scanner.getTokenOffset() + formatTextStart;
   let firstToken = scanNext();
-  if (options.keepLines && numberLineBreaks > 0) {
-    addEdit(repeat(eol, numberLineBreaks), 0, 0);
-  }
-
-  if (firstToken !== 17 /* EOF */) {
-    let firstTokenStart = scanner.getTokenOffset() + formatTextStart;
-    let initialIndent =
-      indentValue.length * initialIndentLevel < 20 && options.insertSpaces
-        ? cachedSpaces[indentValue.length * initialIndentLevel]!
-        : repeat(indentValue, initialIndentLevel);
-    addEdit(initialIndent, formatTextStart, firstTokenStart);
-  }
+  if (options.keepLines && numberLineBreaks > 0) addEdit(repeat(eol, numberLineBreaks), 0, 0);
+  if (firstToken !== 17 /* EOF */)
+    addEdit(repeat(indentValue, initialIndentLevel), formatTextStart, tokenStart());
 
   while (firstToken !== 17 /* EOF */) {
-    let firstTokenEnd = scanner.getTokenOffset() + scanner.getTokenLength() + formatTextStart;
+    let firstTokenEnd = tokenStart() + scanner.getTokenLength();
     let secondToken = scanNext();
     let replaceContent = "";
     let needsLineBreak = false;
@@ -128,81 +93,43 @@ export function format(
       numberLineBreaks === 0 &&
       (secondToken === 12 /* LineCommentTrivia */ || secondToken === 13) /* BlockCommentTrivia */
     ) {
-      let commentTokenStart = scanner.getTokenOffset() + formatTextStart;
-      addEdit(cachedSpaces[1]!, firstTokenEnd, commentTokenStart);
-      firstTokenEnd = scanner.getTokenOffset() + scanner.getTokenLength() + formatTextStart;
+      addEdit(" ", firstTokenEnd, tokenStart());
+      firstTokenEnd = tokenStart() + scanner.getTokenLength();
       needsLineBreak = secondToken === 12; /* LineCommentTrivia */
       replaceContent = needsLineBreak ? newLinesAndIndent() : "";
       secondToken = scanNext();
     }
 
-    if (secondToken === 2 /* CloseBraceToken */) {
-      if (firstToken !== 1 /* OpenBraceToken */) {
-        indentLevel--;
-      }
-
+    if (secondToken === 2 /* CloseBraceToken */ || secondToken === 4 /* CloseBracketToken */) {
+      const open = secondToken - 1;
+      if (firstToken !== open) indentLevel--;
       if (
         (options.keepLines && numberLineBreaks > 0) ||
-        (!options.keepLines && firstToken !== 1) /* OpenBraceToken */
-      ) {
+        (!options.keepLines && firstToken !== open)
+      )
         replaceContent = newLinesAndIndent();
-      } else if (options.keepLines) {
-        replaceContent = cachedSpaces[1]!;
-      }
-    } else if (secondToken === 4 /* CloseBracketToken */) {
-      if (firstToken !== 3 /* OpenBracketToken */) {
-        indentLevel--;
-      }
-
-      if (
-        (options.keepLines && numberLineBreaks > 0) ||
-        (!options.keepLines && firstToken !== 3) /* OpenBracketToken */
-      ) {
-        replaceContent = newLinesAndIndent();
-      } else if (options.keepLines) {
-        replaceContent = cachedSpaces[1]!;
-      }
+      else if (options.keepLines) replaceContent = " ";
     } else {
       switch (firstToken) {
         case 3 /* OpenBracketToken */:
         case 1 /* OpenBraceToken */:
           indentLevel++;
-          if ((options.keepLines && numberLineBreaks > 0) || !options.keepLines) {
-            replaceContent = newLinesAndIndent();
-          } else {
-            replaceContent = cachedSpaces[1]!;
-          }
-          break;
+        // falls through
         case 5 /* CommaToken */:
-          if ((options.keepLines && numberLineBreaks > 0) || !options.keepLines) {
-            replaceContent = newLinesAndIndent();
-          } else {
-            replaceContent = cachedSpaces[1]!;
-          }
+          replaceContent = !options.keepLines || numberLineBreaks > 0 ? newLinesAndIndent() : " ";
           break;
         case 12 /* LineCommentTrivia */:
           replaceContent = newLinesAndIndent();
           break;
         case 13 /* BlockCommentTrivia */:
-          if (numberLineBreaks > 0) {
-            replaceContent = newLinesAndIndent();
-          } else if (!needsLineBreak) {
-            replaceContent = cachedSpaces[1]!;
-          }
-          break;
         case 6 /* ColonToken */:
-          if (options.keepLines && numberLineBreaks > 0) {
+          if ((firstToken === 13 || options.keepLines) && numberLineBreaks > 0)
             replaceContent = newLinesAndIndent();
-          } else if (!needsLineBreak) {
-            replaceContent = cachedSpaces[1]!;
-          }
+          else if (!needsLineBreak) replaceContent = " ";
           break;
         case 10 /* StringLiteral */:
-          if (options.keepLines && numberLineBreaks > 0) {
-            replaceContent = newLinesAndIndent();
-          } else if (secondToken === 6 /* ColonToken */ && !needsLineBreak) {
-            replaceContent = "";
-          }
+          if (options.keepLines && numberLineBreaks > 0) replaceContent = newLinesAndIndent();
+          else if (secondToken === 6 /* ColonToken */ && !needsLineBreak) replaceContent = "";
           break;
         case 7 /* NullKeyword */:
         case 8 /* TrueKeyword */:
@@ -210,30 +137,17 @@ export function format(
         case 11 /* NumericLiteral */:
         case 2 /* CloseBraceToken */:
         case 4 /* CloseBracketToken */:
-          if (options.keepLines && numberLineBreaks > 0) {
-            replaceContent = newLinesAndIndent();
-          } else {
-            if (
-              (secondToken === 12 /* LineCommentTrivia */ ||
-                secondToken === 13) /* BlockCommentTrivia */ &&
-              !needsLineBreak
-            ) {
-              replaceContent = cachedSpaces[1]!;
-            } else if (secondToken !== 5 /* CommaToken */ && secondToken !== 17 /* EOF */) {
-              hasError = true;
-            }
-          }
+          if (options.keepLines && numberLineBreaks > 0) replaceContent = newLinesAndIndent();
+          else if ((secondToken === 12 || secondToken === 13) && !needsLineBreak)
+            replaceContent = " ";
+          else if (secondToken !== 5 && secondToken !== 17) hasError = true;
           break;
         case 16 /* Unknown */:
           hasError = true;
           break;
       }
-      if (
-        numberLineBreaks > 0 &&
-        (secondToken === 12 /* LineCommentTrivia */ || secondToken === 13) /* BlockCommentTrivia */
-      ) {
+      if (numberLineBreaks > 0 && (secondToken === 12 || secondToken === 13))
         replaceContent = newLinesAndIndent();
-      }
     }
     if (secondToken === 17 /* EOF */) {
       if (options.keepLines && numberLineBreaks > 0) {
@@ -242,8 +156,7 @@ export function format(
         replaceContent = options.insertFinalNewline ? eol : "";
       }
     }
-    const secondTokenStart = scanner.getTokenOffset() + formatTextStart;
-    addEdit(replaceContent, firstTokenEnd, secondTokenStart);
+    addEdit(replaceContent, firstTokenEnd, tokenStart());
     firstToken = secondToken;
   }
   return editOperations;
@@ -251,9 +164,7 @@ export function format(
 
 function repeat(s: string, count: number): string {
   let result = "";
-  for (let i = 0; i < count; i++) {
-    result += s;
-  }
+  for (let i = 0; i < count; i++) result += s;
   return result;
 }
 
@@ -263,7 +174,7 @@ function computeIndentLevel(content: string, options: FormattingOptions): number
   const tabSize = options.tabSize || 4;
   while (i < content.length) {
     let ch = content.charAt(i);
-    if (ch === cachedSpaces[1]!) {
+    if (ch === " ") {
       nChars++;
     } else if (ch === "\t") {
       nChars += tabSize;
