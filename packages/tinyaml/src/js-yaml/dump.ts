@@ -57,6 +57,10 @@ const UNPRINTABLE =
 const ESCAPED = "\0\x07\b\t\n\v\f\r\x1B\x85\xA0\u2028\u2029";
 // YAML 1.1 readers take these as sexagesimal numbers.
 const BASE60 = /^[-+]?[\d_]+(?::[\d_]+)+(?:\.[\d_]*)?$/;
+const isPlain = (v: object) => {
+  const p = Object.getPrototypeOf(v);
+  return p === Object.prototype || p === null;
+};
 
 const double = (s: string) =>
   `"${s.replace(/["\\]/g, "\\$&").replace(UNPRINTABLE, (c) => {
@@ -95,6 +99,8 @@ export function dump(input: unknown, options?: DumpOptions | null): string {
   const plainStrings = builtinImplicit && builtin(compiledExplicit);
   // js-yaml repeats spaces in a loop, so fractional counts round up.
   const spaces = (n: number) => " ".repeat(Math.ceil(n));
+  const pads: string[] = [];
+  const padAt = (level: number) => (pads[level] ??= `\n${spaces(indent * level)}`);
 
   const styles: Record<string, any> = {};
   for (let [tag, style] of Object.entries(o.styles || {})) {
@@ -122,15 +128,18 @@ export function dump(input: unknown, options?: DumpOptions | null): string {
     const width = lineWidth === -1 ? -1 : Math.max(Math.min(lineWidth, 40), lineWidth - indented);
     const forced = forceQuotes && !key;
     const oneLine = key || (flowLevel > -1 && level >= flowLevel) || forced;
-    const flat = oneLine ? s : s.replace(/\n/g, " ");
+    const hasLf = s.includes("\n");
+    const flat = oneLine || !hasLf ? s : s.replace(/\n/g, " ");
     // Printable ASCII needs no escapes; the full check is slower.
     if (/[^\x20-\x7E]/.test(flat) && ~flat.search(UNPRINTABLE)) return double(s);
     const folded =
       !oneLine &&
       width !== -1 &&
       s.length > width &&
-      s.split("\n").some((line: string) => line.length > width && line[0] !== " ");
-    if (!s.includes("\n") && !folded)
+      (hasLf
+        ? s.split("\n").some((line: string) => line.length > width && line[0] !== " ")
+        : s[0] !== " ");
+    if (!hasLf && !folded)
       return !forced &&
         !/^[-?:,[\]{}#&*!|=>'"%@` ]|[ :]$| #|: /.test(s) &&
         (inBlock || !/(^|[^:])[,[\]{}]/.test(s)) &&
@@ -149,6 +158,9 @@ export function dump(input: unknown, options?: DumpOptions | null): string {
     return `${folded ? ">" : "|"}${lead ? indent : ""}${chomp}\n${body.replace(/\n$/, "")}`;
   };
 
+  // Whether the text `node` returned last starts with `\n`, avoiding rope flattening.
+  let startsLf = false;
+
   // Writes a sequence or mapping, in block style or flow style.
   const collection = (
     level: number,
@@ -156,15 +168,17 @@ export function dump(input: unknown, options?: DumpOptions | null): string {
     isSeq: boolean,
     block?: any,
     compact?: any,
+    objKeys?: string[],
   ): string => {
-    const keys = isSeq ? object : Object.keys(object);
+    const keys = isSeq ? object : (objKeys ?? Object.keys(object));
     if (!isSeq && block && sortKeys)
       if (sortKeys === true) keys.sort();
       else if (typeof sortKeys === "function") keys.sort(sortKeys);
       else fail("sortKeys must be a boolean or a function");
     const next = block ? level + 1 : level;
-    const pad = `\n${spaces(indent * level)}`;
+    const pad = padAt(level);
     let result = "";
+    let firstLf = false;
     for (let i = 0, n = keys.length; i < n; i++) {
       const key = isSeq ? `${i}` : keys[i];
       let value = object[key];
@@ -178,24 +192,38 @@ export function dump(input: unknown, options?: DumpOptions | null): string {
         explicit = (block && tag !== null && tag !== "?") || out.length > 1024;
         pair =
           (block || !condenseFlow ? "" : '"') +
-          (explicit ? (block && out[0] === "\n" ? "?" : "? ") : "") +
+          (explicit ? (block && startsLf ? "?" : "? ") : "") +
           out +
           (block ? (explicit ? pad : "") : condenseFlow ? '":' : ": ");
       }
-      const write = (v: unknown) =>
-        node(next, v, block, isSeq ? block : block && explicit, 0, isSeq && block);
+      const valueCompact = isSeq ? block : block && explicit;
+      const valueInSeq = isSeq && block;
       // Invalid items are dropped, except undefined in a sequence, which becomes null.
-      const out = write(value) ?? (isSeq && value === undefined ? write(null) : undefined);
-      if (out !== undefined)
-        result +=
-          (block
-            ? (!compact || result ? pad : "") +
-              pair +
-              (isSeq ? "-" : ":") +
-              (out[0] === "\n" ? "" : " ")
-            : (result ? (condenseFlow && isSeq ? "," : ", ") : "") + pair) + out;
+      const out =
+        node(next, value, block, valueCompact, 0, valueInSeq) ??
+        (isSeq && value === undefined
+          ? node(next, null, block, valueCompact, 0, valueInSeq)
+          : undefined);
+      if (out !== undefined) {
+        if (block) {
+          const needPad = !compact || result !== "";
+          if (result === "") firstLf = needPad;
+          result += (needPad ? pad : "") + pair + (isSeq ? "-" : ":") + (startsLf ? "" : " ") + out;
+        } else {
+          result += (result ? (condenseFlow && isSeq ? "," : ", ") : "") + pair + out;
+        }
+      }
     }
-    return block ? result || (isSeq ? "[]" : "{}") : isSeq ? `[${result}]` : `{${result}}`;
+    if (!block) {
+      startsLf = false;
+      return isSeq ? `[${result}]` : `{${result}}`;
+    }
+    if (!result) {
+      startsLf = false;
+      return isSeq ? "[]" : "{}";
+    }
+    startsLf = firstLf;
+    return result;
   };
 
   // The tag of the node written last, for `collection` to see the key's.
@@ -211,7 +239,13 @@ export function dump(input: unknown, options?: DumpOptions | null): string {
     let t: any = null;
     let out = value;
     let type: any;
-    if (typeof value !== "string" || !plainStrings) {
+    const isObj = value !== null && typeof value === "object";
+    const fastObj =
+      plainStrings &&
+      isObj &&
+      (Array.isArray(value) || isPlain(value)) &&
+      !(Symbol.toStringTag in value);
+    if (!fastObj && (typeof value !== "string" || !plainStrings)) {
       type = find(compiledImplicit, value);
       if (type) t = "?";
       else if ((type = find(compiledExplicit, value)))
@@ -228,7 +262,14 @@ export function dump(input: unknown, options?: DumpOptions | null): string {
             : fail(`!<${type.tag}> tag resolver accepts not "${style}" style`);
     }
 
-    const kind = typeof out === "string" ? "String" : kindOf(out);
+    const kind =
+      typeof out === "string"
+        ? "String"
+        : fastObj && out === value
+          ? Array.isArray(out)
+            ? "Array"
+            : "Object"
+          : kindOf(out);
     const isMap = kind === "Object";
     const isSeq = kind === "Array";
     const inBlock = block;
@@ -236,27 +277,40 @@ export function dump(input: unknown, options?: DumpOptions | null): string {
     const ref = isMap || isSeq ? refs.get(value) : undefined;
     const tagged = t !== null && t !== "?";
     if (tagged || ref || (indent !== 2 && level > 0)) compact = false;
-    if (ref && used.has(ref)) out = `*${ref}`;
-    else {
+    if (ref && used.has(ref)) {
+      out = `*${ref}`;
+      startsLf = false;
+    } else {
       const anchor = ref ? `&${ref}` : "";
       if (ref) used.add(ref);
-      if (isMap || isSeq)
-        out =
-          block && (isMap ? Object.keys(out) : out).length !== 0
-            ? anchor +
-              collection(
-                isSeq && o.noArrayIndent && !inSeq && level > 0 ? level - 1 : level,
-                out,
-                isSeq,
-                true,
-                compact,
-              )
-            : (anchor && `${anchor} `) + collection(level, out, isSeq);
-      else if (kind === "String") {
+      if (isMap || isSeq) {
+        const objKeys = isMap ? Object.keys(out) : undefined;
+        const nonEmpty = isSeq ? out.length !== 0 : objKeys!.length !== 0;
+        if (block && nonEmpty) {
+          out =
+            anchor +
+            collection(
+              isSeq && o.noArrayIndent && !inSeq && level > 0 ? level - 1 : level,
+              out,
+              isSeq,
+              true,
+              compact,
+              objKeys,
+            );
+          if (anchor) startsLf = false;
+        } else {
+          out = (anchor && `${anchor} `) + collection(level, out, isSeq, false, false, objKeys);
+          startsLf = false;
+        }
+      } else if (kind === "String") {
         if (t !== "?") out = scalar(out, level, key, inBlock);
+        startsLf = false;
       } else if (kind === "Undefined" || o.skipInvalid) return;
       else fail(`unacceptable kind of an object to dump [object ${kind}]`);
-      if (tagged) out = `${tagName(t)} ${out}`;
+      if (tagged) {
+        out = `${tagName(t)} ${out}`;
+        startsLf = false;
+      }
     }
     tag = t;
     return out;
