@@ -13,13 +13,13 @@ export interface StringifyOptions {
   sortKeys?: boolean | ((a: string, b: string) => number);
 }
 
-const NS = /[\x21-\x7E\x85\xA0-\uD7FF\uE000-\uFEFE\uFF00-\uFFFD\u{10000}-\u{10FFFF}]/u.source;
-const PLAIN_CHAR = String.raw`(?:(?![:#])${NS}|:(?=${NS}))#*`;
-const PLAIN_LINE = String.raw`(?:(?![-?:,\[\]{}#&*!|>'"%@\x60])${NS}|[?:-](?=${NS}))#*(?:[ \t]*${PLAIN_CHAR})*`;
-// Multi-line strings never reach the plain check, so one line is enough.
-const PLAIN = new RegExp(`^${PLAIN_LINE}$`, "u");
-const SINGLE = /^[\t\x20-\uD7FF\uE000-\uFFFF\u{10000}-\u{10FFFF}]*$/u;
-const BLOCK = /^[\t\n\x20-\x7E\x85\xA0-\uD7FF\uE000-\uFEFE\uFF00-\uFFFD\u{10000}-\u{10FFFF}]*$/u;
+const NS = "[^\\x00-\\x20\\uD800-\\uDFFF]";
+const PLAIN = new RegExp(
+  `^(?:(?![-?:,[\\]{}#&*!|>'"%@\`])${NS}|[?:-](?=${NS}))#*(?:[ \\t]*(?:(?![:#])${NS}|:(?=${NS}))#*)*$`,
+  "u",
+);
+const CTRL_SINGLE = /[\x00-\x1F\uD800-\uDFFF]/u;
+const CTRL_BLOCK = /[\x00-\x09\x0B-\x1F\uD800-\uDFFF]/u;
 const INVISIBLE = /[\t\x7F-\xA0\u2028\u2029\uFEFF\uFFFE\uFFFF]/;
 const ESCAPE = /["\\\x00-\x1F\x7F-\xA0\u2028\u2029\uD800-\uDFFF\uFEFF\uFFFE\uFFFF]/gu;
 
@@ -33,12 +33,13 @@ const NUMBER =
   /^(?:[-+]?(?:0b[01_]+|0o[0-7_]+|0x[\da-fA-F_]+|(?=[\d.eE])(?:\d[\d_]*)?(?:\.[\d_]*)?(?:[eE][-+]?\d+)?|\d[\d_]*(?::[0-5]?\d)+(?:\.[\d_]*)?|\.(?:inf|Inf|INF))|\.(?:nan|NaN|NAN))$/;
 const DATE =
   /^\d{4}-\d\d?-\d\d?(?:(?:[Tt]|[ \t]+)\d\d?:\d\d?:\d\d?(?:\.\d*)?(?:[ \t]*(?:Z|[-+]\d\d?(?::\d\d)?))?)?$/;
-// Printable ASCII from a letter to anything but `:` is plain, unless it reads
-// as a null, a bool or, like `e5`, a float. Most keys and values are.
-const WORD = /^(?![eE][-+]?\d+$)[a-z](?:[!-~]*[!-9;-~])?$/i;
+// Printable ASCII from a safe start to anything but `:` is plain, unless it
+// reads as a null, a bool or, like `e5`, a float. Most keys and values are.
+const WORD = /^(?![eE][-+]?\d+$)[a-z^/_](?:[!-~]*[!-9;-~])?$/i;
 const FORBIDDEN_START = /^(?:---|\.\.\.)(?=$|[ \t\n\r])/;
 
 let indent = 2;
+let newlines: string[] = [];
 let sortKeys: StringifyOptions["sortKeys"] = false;
 // Objects reached more than once, named `ref_N` in the order their second
 // visit happens, as js-yaml numbers its anchors.
@@ -65,8 +66,9 @@ export function stringify(value: unknown, options: StringifyOptions = {}): strin
   const sort = options.sortKeys ?? false;
   const shared = options.refs !== false;
   // A `toJSON` may stringify something else in the middle of this.
-  const outer = [indent, sortKeys, refs, held, emitted, openEnded] as const;
+  const outer = [indent, newlines, sortKeys, refs, held, emitted, openEnded] as const;
   try {
+    newlines = [];
     indent = width;
     sortKeys = sort;
     emitted = new Set();
@@ -77,7 +79,7 @@ export function stringify(value: unknown, options: StringifyOptions = {}): strin
     if (body === undefined) return "";
     return openEnded ? `${body}\n...\n` : `${body}\n`;
   } finally {
-    [indent, sortKeys, refs, held, emitted, openEnded] = outer;
+    [indent, newlines, sortKeys, refs, held, emitted, openEnded] = outer;
   }
 }
 
@@ -95,7 +97,7 @@ function read(value: unknown): unknown {
   held.set(value, items);
   // By index up to the length it starts with, so holes become null too.
   if (Array.isArray(value))
-    for (let i = 0, n = value.length; i < n; i++) items.push(read(value[i]));
+    for (let i = 0, len = value.length; i < len; i++) items.push(read(value[i]));
   else
     for (const key of Object.keys(value))
       items.push(key, read((value as Record<string, unknown>)[key]));
@@ -111,14 +113,6 @@ function sorted(items: unknown[]): unknown[] {
     .flat();
 }
 
-// What JSON.stringify leaves out: undefined, functions and symbols. BigInt
-// throws there too.
-function isValid(value: unknown): value is string | number | boolean | object | null {
-  const type = typeof value;
-  if (type === "bigint") throw new TypeError("Do not know how to serialize a BigInt");
-  return value !== undefined && type !== "function" && type !== "symbol";
-}
-
 function write(
   value: unknown,
   level: number,
@@ -126,7 +120,9 @@ function write(
   compact: boolean,
 ): string | undefined {
   lead = false;
-  if (!isValid(value)) return undefined;
+  if (typeof value === "bigint") throw new TypeError("Do not know how to serialize a BigInt");
+  if (value === undefined || typeof value === "function" || typeof value === "symbol")
+    return undefined;
   // Keys don't touch this, so a value that's left out leaves it as it was.
   openEnded = false;
   if (typeof value === "string") return writeString(value, level, false, !block);
@@ -143,7 +139,7 @@ function write(
   if (indent < 2 && level > 0) compact = false;
   let body = "";
   let flowBody = false;
-  const newline = `\n${" ".repeat(indent * level)}`;
+  const newline = (newlines[level] ??= `\n${" ".repeat(indent * level)}`);
   let items = held.get(value)!;
   if (Array.isArray(value)) {
     flowBody = !block || !items.length;
@@ -192,28 +188,26 @@ function writeNumber(value: number): string {
 }
 
 function isAmbiguous(text: string): boolean {
-  if (NULL_OR_BOOL.test(text)) return true;
+  if (text.length < 6 && NULL_OR_BOOL.test(text)) return true;
   const ch = text.charCodeAt(0);
   if (ch !== 43 && ch !== 45 && ch !== 46 && (ch < 48 || ch > 57) && (ch | 32) !== 101)
     return false;
-  return NUMBER.test(text) || DATE.test(text);
+  return NUMBER.test(text) || (text.length >= 8 && text.charCodeAt(4) === 45 && DATE.test(text));
 }
 
 function writeString(text: string, level: number, isKey: boolean, flow: boolean): string {
   // No word past five letters reads as a null or a bool.
   if (WORD.test(text) && (text.length > 5 || !NULL_OR_BOOL.test(text))) return text;
   if (INVISIBLE.test(text) || /^\s+$/.test(text)) return writeDouble(text);
-  const shift = indent * Math.max(1, level);
   if (!isKey && text.includes("\n")) {
     // The indentation indicator is one digit, counted from the parent's column.
     const leading = /^\n* /.test(text);
-    if (flow || !BLOCK.test(text) || (leading && indent > 9)) return writeDouble(text);
+    if (flow || CTRL_BLOCK.test(text) || (leading && indent > 9)) return writeDouble(text);
     const header = leading ? String(indent) : "";
     const keep = text.endsWith("\n\n") || text === "\n";
     const chomp = text.endsWith("\n") ? (keep ? "+" : "") : "-";
     openEnded = keep;
-    const pad = " ".repeat(shift);
-    const body = text.replace(/^(?=.)/gm, pad);
+    const body = text.replace(/^(?=.)/gm, " ".repeat(indent * Math.max(1, level)));
     return `|${header}${chomp}\n${body.endsWith("\n") ? body.slice(0, -1) : body}`;
   }
   if (
@@ -226,7 +220,7 @@ function writeString(text: string, level: number, isKey: boolean, flow: boolean)
   ) {
     return text;
   }
-  if (SINGLE.test(text) && !/[ \t]\n|\n[ \t]/.test(text)) return `'${text.replace(/'/g, "''")}'`;
+  if (!CTRL_SINGLE.test(text)) return `'${text.includes("'") ? text.replace(/'/g, "''") : text}'`;
   return writeDouble(text);
 }
 

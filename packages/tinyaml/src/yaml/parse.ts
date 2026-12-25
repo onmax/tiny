@@ -23,6 +23,7 @@ import {
   omap,
   Scalar,
   schemaOf,
+  schemas,
   toNode,
   written,
   Y,
@@ -406,6 +407,7 @@ function merger(
 
 function engine(options: ParseOptions, version: unknown, raw: ParseOptions): Engine {
   const [tags, compat, resolveKnownTags] = schemaOf(options, version);
+  const fastCore = !compat && tags === schemas.core;
   const knownTags = resolveKnownTags ? known : [];
   const max = options.maxAliasCount;
   const limit = typeof max === "number" ? max : 100;
@@ -624,6 +626,10 @@ function engine(options: ParseOptions, version: unknown, raw: ParseOptions): Eng
         }
         text = "";
       }
+      if (fastCore && text) {
+        const c = text.charCodeAt(0);
+        if (c > 57 && (text.length > 5 || !"~nNtTfF".includes(text[0]!))) return text;
+      }
       // The first tag that reads it, and one before that which would as a key.
       let key: Tag | undefined;
       const type = tags.find(
@@ -699,7 +705,7 @@ function engine(options: ParseOptions, version: unknown, raw: ParseOptions): Eng
       const text = stringifyKey(key);
       if (!keyWarned) {
         let json = JSON.stringify(text);
-        if (json.length > 40) json = `${json.substring(0, 36)}..."`;
+        if (json.length > 40) json = `${json.slice(0, 36)}..."`;
         keyWarned = `Keys with collection values will be stringified due to JS Object restrictions: ${json}. Set mapAsMap: true to use object keys.`;
       }
       return text;

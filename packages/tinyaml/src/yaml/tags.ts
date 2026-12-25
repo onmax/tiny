@@ -179,48 +179,44 @@ const str = tag("str", undefined, (s) => s);
 const map = tag("map", undefined, (m) => m, { collection: "map" });
 const seq = tag("seq", undefined, (s) => s, { collection: "seq" });
 const nul = tag("null", /^(?:~|[Nn]ull|NULL)?$/, () => null);
-const nan = tag("float", /^(?:[-+]?\.(?:inf|Inf|INF)|\.nan|\.NaN|\.NAN)$/, (s: string) =>
+const nan = tag("float", /^(?:[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$/, (s: string) =>
   s.slice(-3).toLowerCase() === "nan" ? NaN : s[0] === "-" ? -Infinity : Infinity,
 );
 const float = (test: RegExp) => tag("float", test, (s: string) => parseFloat(s.replace(/_/g, "")));
 const int = (test: RegExp, offset: number, radix: number) =>
   tag("int", test, (s: string, _, { intAsBigInt }) =>
-    intAsBigInt ? BigInt(s) : parseInt(s.substring(offset), radix),
+    intAsBigInt ? BigInt(s) : parseInt(s.slice(offset), radix),
   );
 
 // YAML 1.1 numbers take a sign before any base prefix, and underscores.
 const int11 = (test: RegExp, offset: number, radix: number, prefix = "") =>
   tag("int", test, (s: string, _, { intAsBigInt }) => {
-    const sign = s[0] === "-" || s[0] === "+" ? s[0] : "";
-    const digits = s.substring(offset + sign.length).replace(/_/g, "");
-    if (intAsBigInt) {
-      const n = BigInt(prefix + digits);
-      return sign === "-" ? -n : n;
-    }
-    const n = parseInt(digits, radix);
-    return sign === "-" ? -1 * n : n;
+    const neg = s[0] === "-";
+    const digits = s.slice(offset + +(neg || s[0] === "+")).replace(/_/g, "");
+    const n: any = intAsBigInt ? BigInt(prefix + digits) : parseInt(digits, radix);
+    return neg ? -n : n;
   });
 
 // With `big` every operand is a BigInt, else a number, so they never mix.
 function sexagesimal(s: string, big?: boolean): any {
   const num = (n: string | number): any => (big ? BigInt(n) : Number(n));
-  const sign = s[0];
-  const parts = sign === "-" || sign === "+" ? s.substring(1) : s;
-  const res = parts
+  const neg = s[0] === "-";
+  const res = s
+    .slice(+(neg || s[0] === "+"))
     .replace(/_/g, "")
     .split(":")
-    .reduce((res, p) => res * num(60) + num(p), num(0));
-  return sign === "-" ? num(-1) * res : res;
+    .reduce((r, p) => r * num(60) + num(p), num(0));
+  return neg ? -res : res;
 }
 
 const TIMESTAMP =
-  /^([0-9]{4})-([0-9]{1,2})-([0-9]{1,2})(?:(?:t|T|[ \t]+)([0-9]{1,2}):([0-9]{1,2}):([0-9]{1,2}(\.[0-9]+)?)(?:[ \t]*(Z|[-+][012]?[0-9](?::[0-9]{2})?))?)?$/;
+  /^(\d{4})-(\d{1,2})-(\d{1,2})(?:(?:t|T|[ \t]+)(\d{1,2}):(\d{1,2}):(\d{1,2}(\.\d+)?)(?:[ \t]*(Z|[-+][012]?\d(?::\d{2})?))?)?$/;
 
 export const timestamp = tag("timestamp", TIMESTAMP, (s: string) => {
   const match = TIMESTAMP.exec(s);
   if (!match) throw new Error("!!timestamp expects a date, starting with yyyy-mm-dd");
   const [, year, month, day, hour, minute, second] = match.map(Number) as number[];
-  const ms = match[7] ? Number(`${match[7]}00`.substr(1, 3)) : 0;
+  const ms = match[7] ? +`${match[7]}00`.slice(1, 4) : 0;
   let date = Date.UTC(year!, month! - 1, day!, hour || 0, minute || 0, second || 0, ms);
   const tz = match[8];
   if (tz && tz !== "Z") {
@@ -313,11 +309,11 @@ const core = [
   nul,
   tag("bool", /^(?:[Tt]rue|TRUE|[Ff]alse|FALSE)$/, (s: string) => s[0] === "t" || s[0] === "T"),
   int(/^0o[0-7]+$/, 2, 8),
-  int(/^[-+]?[0-9]+$/, 0, 10),
-  int(/^0x[0-9a-fA-F]+$/, 2, 16),
+  int(/^[-+]?\d+$/, 0, 10),
+  int(/^0x[\da-fA-F]+$/, 2, 16),
   nan,
-  float(/^[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)[eE][-+]?[0-9]+$/),
-  float(/^[-+]?(?:\.[0-9]+|[0-9]+\.[0-9]*)$/),
+  float(/^[-+]?(?:\.\d+|\d+(?:\.\d*)?)[eE][-+]?\d+$/),
+  float(/^[-+]?(?:\.\d+|\d+\.\d*)$/),
 ];
 
 const json = [
@@ -325,9 +321,9 @@ const json = [
   seq,
   str,
   tag("null", /^null$/, () => null),
-  tag("bool", /^true$|^false$/, (s) => s === "true"),
-  int(/^-?(?:0|[1-9][0-9]*)$/, 0, 10),
-  float(/^-?(?:0|[1-9][0-9]*)(?:\.[0-9]*)?(?:[eE][-+]?[0-9]+)?$/),
+  tag("bool", /^(?:true|false)$/, (s) => s === "true"),
+  int(/^-?(?:0|[1-9]\d*)$/, 0, 10),
+  float(/^-?(?:0|[1-9]\d*)(?:\.\d*)?(?:[eE][-+]?\d+)?$/),
   {
     tag: "",
     default: true,
@@ -344,24 +340,22 @@ const yaml11 = [
   seq,
   str,
   nul,
-  tag("bool", /^(?:Y|y|[Yy]es|YES|[Tt]rue|TRUE|[Oo]n|ON)$/, () => true),
-  tag("bool", /^(?:N|n|[Nn]o|NO|[Ff]alse|FALSE|[Oo]ff|OFF)$/, () => false),
+  tag("bool", /^(?:[Yy]|[Yy]es|YES|[Tt]rue|TRUE|[Oo]n|ON)$/, () => true),
+  tag("bool", /^(?:[Nn]|[Nn]o|NO|[Ff]alse|FALSE|[Oo]ff|OFF)$/, () => false),
   int11(/^[-+]?0b[0-1_]+$/, 2, 2, "0b"),
   int11(/^[-+]?0[0-7_]+$/, 1, 8, "0o"),
-  int11(/^[-+]?[0-9][0-9_]*$/, 0, 10),
-  int11(/^[-+]?0x[0-9a-fA-F_]+$/, 2, 16, "0x"),
+  int11(/^[-+]?\d[\d_]*$/, 0, 10),
+  int11(/^[-+]?0x[\da-fA-F_]+$/, 2, 16, "0x"),
   nan,
-  float(/^[-+]?(?:[0-9][0-9_]*)?(?:\.[0-9_]*)?[eE][-+]?[0-9]+$/),
-  float(/^[-+]?(?:[0-9][0-9_]*)?\.[0-9_]*$/),
-  ...known,
-  tag("int", /^[-+]?[0-9][0-9_]*(?::[0-5]?[0-9])+$/, (s: string, _, { intAsBigInt }) =>
+  float(/^[-+]?(?:\d[\d_]*)?(?:\.[\d_]*)?[eE][-+]?\d+$/),
+  float(/^[-+]?(?:\d[\d_]*)?\.[\d_]*$/),
+  ...known.slice(0, -1),
+  tag("int", /^[-+]?\d[\d_]*(?::[0-5]?\d)+$/, (s: string, _, { intAsBigInt }) =>
     sexagesimal(s, intAsBigInt),
   ),
-  tag("float", /^[-+]?[0-9][0-9_]*(?::[0-5]?[0-9])+\.[0-9_]*$/, (s: string) => sexagesimal(s)),
+  tag("float", /^[-+]?\d[\d_]*(?::[0-5]?\d)+\.[\d_]*$/, (s: string) => sexagesimal(s)),
+  timestamp,
 ];
-// yaml tries timestamps last.
-yaml11.splice(yaml11.indexOf(timestamp), 1);
-yaml11.push(timestamp);
 
 export const schemas: Record<string, Tag[]> = {
   core,
@@ -435,9 +429,9 @@ export function schemaOf(
 // yaml's getTags: the named schema's tags, plus or rewritten by `custom`,
 // plus the merge tag when asked for.
 function getTags(custom: CustomTags | undefined, name: string, addMerge?: boolean): Tag[] {
-  let tags: (Tag | string)[] | undefined = schemas[name]?.slice();
-  if (tags && !custom)
-    return (addMerge && !tags.includes(merge) ? [...tags, merge] : tags) as Tag[];
+  const base = Object.hasOwn(schemas, name) && schemas[name];
+  if (base && !custom) return addMerge && !base.includes(merge) ? [...base, merge] : base;
+  let tags: (Tag | string)[] | undefined = base ? base.slice() : undefined;
   if (!tags) {
     if (!Array.isArray(custom))
       throw new Error(
