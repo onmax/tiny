@@ -19,6 +19,7 @@ export interface ParseOptions {
 let src = "";
 let pos = 0;
 let len = 0;
+let fastSet = false;
 // Columns json5 1.0.2 counts past the end of input, one per hex digit an
 // escape still wanted there.
 let pastEnd = 0;
@@ -42,18 +43,28 @@ export function parse(
       bigint = options?.bigint;
       jsonc = options?.jsonc;
     }
-    if (v1) pastEnd = 0;
-    src = source;
-    pos = 0;
-    len = src.length;
     let root: unknown;
-    try {
-      root = parseText();
-    } finally {
-      src = "";
+    if (source.length > 1024 && !(lean && bigint) && !(json5 && /[\u2028\u2029]/.test(source)))
+      try {
+        root = JSON.parse(source);
+      } catch {}
+    if (root === undefined) {
+      if (v1) pastEnd = 0;
+      src = source;
+      pos = 0;
+      len = src.length;
+      fastSet = len > 1024;
+      if (fastSet) {
+        const ds = Object.getOwnPropertyDescriptors(Object.prototype);
+        for (const k in ds) if (k !== "__proto__" && !ds[k]!.writable) fastSet = false;
+      }
+      try {
+        root = parseText();
+      } finally {
+        src = "";
+      }
     }
-    if (typeof reviver === "function") return internalize({ "": root }, "", reviver);
-    return root;
+    return typeof reviver === "function" ? internalize({ "": root }, "", reviver) : root;
   } finally {
     if (outerMode) setMode(outerMode);
   }
@@ -71,26 +82,21 @@ function parseText(): unknown {
     // A value is expected here.
     skip();
     const c = src.charCodeAt(pos);
-    let value: unknown;
-    if (c === 123 /* { */ || c === 91 /* [ */) {
-      pos++;
-      value = c === 123 ? {} : [];
-    } else value = scalar(c);
+    const open = c === 123 /* { */ || c === 91; /* [ */
+    const value = open ? (pos++, c === 123 ? {} : []) : scalar(c);
 
-    if (parent === undefined) root = value;
+    if (!parent) root = value;
     else if (inArray) (parent as unknown[]).push(value);
     else setKey(parent as Record<string, unknown>, key, value);
 
-    if (typeof value === "object" && value !== null) {
-      if (parent !== undefined) stack.push(parent);
+    if (open) {
+      if (parent) stack.push(parent);
       parent = value as Record<string, unknown> | unknown[];
       inArray = c === 91;
       skip();
       const d = src.charCodeAt(pos);
-      if (inArray) {
-        if (d !== 93 /* ] */) continue;
-      } else if (d !== 125 /* } */) {
-        key = propertyName(d);
+      if (d !== (inArray ? 93 : 125)) {
+        if (!inArray) key = propertyName(d);
         continue;
       }
       pos++;
@@ -102,7 +108,7 @@ function parseText(): unknown {
     // After a value: commas and closing brackets until the next value.
     for (;;) {
       skip();
-      if (parent === undefined) {
+      if (!parent) {
         if (pos < len) fail(pos);
         return root;
       }
@@ -129,7 +135,8 @@ function propertyName(c: number): string {
   let name: string;
   if (c === 34 || (c === 39 && !(lean && jsonc))) name = string(c);
   else if (lean && jsonc) fail(pos);
-  else if (c === 92 /* \ */ || isIdStart(src.codePointAt(pos) ?? -1)) name = identifier();
+  else if (c === 92 /* \ */ || isIdStart(c < 0x80 ? c : (src.codePointAt(pos) ?? -1)))
+    name = identifier();
   else fail(pos);
   skip();
   if (src.charCodeAt(pos) !== 58 /* : */) fail(pos);
@@ -137,74 +144,48 @@ function propertyName(c: number): string {
   return name;
 }
 
-// json5 defines every property. Plain assignment is faster and the same for a
-// new key, but a key the object already has or inherits (a duplicate,
-// "__proto__", or anything added to Object.prototype) could hit a setter or a
-// frozen prototype, so those are defined.
+// Plain assignment on a fresh `{}` matches Object.defineProperty unless
+// `key` is `"__proto__"` or Object.prototype has a setter or read-only key.
 function setKey(object: Record<string, unknown>, key: string, value: unknown): void {
-  if (key in object) Object.defineProperty(object, key, own(value));
+  if (fastSet ? key === "__proto__" : key in object) Object.defineProperty(object, key, own(value));
   else object[key] = value;
 }
 
 // Whitespace and comments, as json5's default lexer state skips them.
 function skip(): void {
-  for (;;) {
+  while (pos < len) {
     const c = src.charCodeAt(pos);
-    if (c > 32 && c < 160 && c !== 47) return;
     if (
-      lean && jsonc
-        ? c === 32 || c === 10 || c === 13 || c === 9
-        : c === 32 ||
-          c === 10 ||
-          c === 13 ||
-          c === 9 ||
-          c === 11 ||
-          c === 12 ||
-          c === 0xa0 ||
-          c === 0xfeff ||
-          c === 0x2028 ||
-          c === 0x2029 ||
-          c === 0x1680 ||
-          (c >= 0x2000 && c <= 0x200a) ||
-          c === 0x202f ||
-          c === 0x205f ||
-          c === 0x3000
+      c === 32 ||
+      (c >= 9 && c <= 13 && (!(lean && jsonc) || (c !== 11 && c !== 12))) ||
+      (!(lean && jsonc) && c >= 160 && /\s/.test(src[pos]!))
     ) {
       pos++;
-    } else if (c === 47 /* / */) {
-      const next = src.charCodeAt(pos + 1);
-      if (next === 42 /* * */) {
-        const end = src.indexOf("*/", pos + 2);
-        if (end < 0) fail(len);
-        pos = end + 2;
-      } else if (next === 47) {
-        pos += 2;
-        while (pos < len) {
-          const d = src.charCodeAt(pos);
-          if (d === 10 || d === 13 || (!(lean && jsonc) && (d === 0x2028 || d === 0x2029))) break;
-          pos++;
-        }
-      } else fail(pos + 1);
-    } else return;
+      continue;
+    }
+    if (c !== 47 /* / */) return;
+    const next = pos + 1 < len ? src.charCodeAt(pos + 1) : 0;
+    if (next === 42 /* * */) {
+      const end = src.indexOf("*/", pos + 2);
+      if (end < 0) fail(len);
+      pos = end + 2;
+    } else if (next === 47) {
+      pos += 2;
+      while (pos < len) {
+        const d = src.charCodeAt(pos);
+        if (d === 10 || d === 13 || (!(lean && jsonc) && (d === 0x2028 || d === 0x2029))) break;
+        pos++;
+      }
+    } else fail(pos + 1);
   }
 }
 
 function scalar(c: number): unknown {
   if (lean && jsonc && "'+.IN".includes(src[pos]!)) fail(pos);
-  switch (c) {
-    case 34 /* " */:
-    case 39 /* ' */:
-      return string(c);
-    case 110 /* n */:
-      literal("null");
-      return null;
-    case 116 /* t */:
-      literal("true");
-      return true;
-    case 102 /* f */:
-      literal("false");
-      return false;
-  }
+  if (c === 34 || c === 39) return string(c);
+  if (c === 110) return (literal("null"), null);
+  if (c === 116) return (literal("true"), true);
+  if (c === 102) return (literal("false"), false);
   let sign = 1;
   if (c === 45 /* - */ || c === 43 /* + */) {
     if (c === 45) sign = -1;
@@ -281,7 +262,7 @@ function isDigit(c: number): boolean {
 }
 
 function isHex(c: number): boolean {
-  return (c >= 48 && c <= 57) || (c >= 97 && c <= 102) || (c >= 65 && c <= 70);
+  return isDigit(c) || ((c | 32) >= 97 && (c | 32) <= 102);
 }
 
 function literal(word: string): void {
@@ -293,12 +274,9 @@ function literal(word: string): void {
 function string(quote: number): string {
   let out = "";
   let start = ++pos;
-  for (;;) {
+  while (pos < len) {
     const c = src.charCodeAt(pos);
-    if (c === quote) {
-      out += src.slice(start, pos++);
-      return out;
-    }
+    if (c === quote) return out + src.slice(start, pos++);
     if (c === 92 /* \ */) {
       out += src.slice(start, pos++);
       out += escape();
@@ -306,57 +284,33 @@ function string(quote: number): string {
       continue;
     }
     if (c === 10 || c === 13 || (lean && jsonc && c < 32)) fail(pos);
-    if (json5 && (c === 0x2028 || c === 0x2029))
+    if (json5 && (c === 0x2028 || c === 0x2029)) {
+      fastSet = false;
       console.warn(
         v1
           ? `JSON5: '${String.fromCharCode(c)}' is not valid ECMAScript; consider escaping`
           : `JSON5: '${formatChar(String.fromCharCode(c))}' in strings is not valid ECMAScript; consider escaping`,
       );
-    else if (c !== c) fail(len);
+    }
     pos++;
   }
+  fail(len);
 }
 
 function escape(): string {
   const c = src.charCodeAt(pos);
   // JSON's escapes. At the end of input `src[pos]` is undefined, which fails too.
   if (lean && jsonc && !'"\\/bfnrtu'.includes(src[pos]!)) fail(pos);
-  switch (c) {
-    case 98 /* b */:
-      pos++;
-      return "\b";
-    case 102 /* f */:
-      pos++;
-      return "\f";
-    case 110 /* n */:
-      pos++;
-      return "\n";
-    case 114 /* r */:
-      pos++;
-      return "\r";
-    case 116 /* t */:
-      pos++;
-      return "\t";
-    case 118 /* v */:
-      pos++;
-      return "\v";
-    case 48 /* 0 */:
-      if (isDigit(src.charCodeAt(++pos))) fail(pos);
-      return "\0";
-    case 120 /* x */:
-      pos++;
-      return String.fromCharCode(hex(2));
-    case 117 /* u */:
-      pos++;
-      return String.fromCharCode(hex(4));
-    case 10:
-    case 0x2028:
-    case 0x2029:
-      pos++;
-      return "";
-    case 13:
-      if (src.charCodeAt(++pos) === 10) pos++;
-      return "";
+  const simple = "bfnrtv".indexOf(src[pos]!);
+  if (simple >= 0) return (pos++, "\b\f\n\r\t\v"[simple]!);
+  if (c === 48 /* 0 */) {
+    if (isDigit(src.charCodeAt(++pos))) fail(pos);
+    return "\0";
+  }
+  if (c === 120 || c === 117 /* x u */) return (pos++, String.fromCharCode(hex(c === 120 ? 2 : 4)));
+  if (c === 10 || c === 13 || c === 0x2028 || c === 0x2029) {
+    if (c === 13 && src.charCodeAt(pos + 1) === 10) pos++;
+    return (pos++, "");
   }
   if ((c >= 49 && c <= 57) || c !== c) fail(pos);
   const cp = src.codePointAt(pos)!;
@@ -386,7 +340,7 @@ function identifier(): string {
   let out = "";
   let start = pos;
   let first = true;
-  for (;;) {
+  while (pos < len) {
     const c = src.charCodeAt(pos);
     if (c === 92 /* \ */) {
       out += src.slice(start, pos++);
@@ -396,19 +350,11 @@ function identifier(): string {
       if (!(first ? isIdStart(cp) : isIdContinue(cp))) invalidIdentifier();
       out += String.fromCharCode(cp);
       start = pos;
-    } else if (
-      (c >= 97 && c <= 122) ||
-      (c >= 65 && c <= 90) ||
-      c === 36 ||
-      c === 95 ||
-      (!first && c >= 48 && c <= 57)
-    ) {
-      pos++;
-    } else if (c >= 0x80) {
-      const cp = src.codePointAt(pos)!;
+    } else {
+      const cp = c < 0x80 ? c : src.codePointAt(pos)!;
       if (!(first ? isIdStart(cp) : isIdContinue(cp))) break;
       pos += cp > 0xffff ? 2 : 1;
-    } else break;
+    }
     first = false;
   }
   return out + src.slice(start, pos);
@@ -441,12 +387,17 @@ function position(at: number, width: number): [line: number, column: number] {
 
 function fail(at: number): never {
   const cp = src.codePointAt(at);
-  if (cp === undefined) {
-    const [line, column] = position(len, 1);
-    throw syntaxError("invalid end of input", line, v1 ? column + pastEnd : column);
-  }
-  const [line, column] = position(at, cp > 0xffff ? 2 : 1);
-  throw syntaxError(`invalid character '${formatChar(String.fromCodePoint(cp))}'`, line, column);
+  const [line, column] = position(
+    cp === undefined ? len : at,
+    cp === undefined || cp <= 0xffff ? 1 : 2,
+  );
+  throw syntaxError(
+    cp === undefined
+      ? "invalid end of input"
+      : `invalid character '${formatChar(String.fromCodePoint(cp))}'`,
+    line,
+    cp === undefined && v1 ? column + pastEnd : column,
+  );
 }
 
 function invalidIdentifier(): never {
@@ -473,41 +424,25 @@ function internalize(holder: any, name: string, reviver: Reviver): unknown {
     if (Array.isArray(value)) {
       for (let i = 0; i < value.length; i++) {
         const key = String(i);
-        const replacement = internalize(value, key, reviver);
         // Deleting leaves a hole, as json5 does.
-        if (replacement === undefined) remove(value, key);
-        else define(value, key, replacement);
+        update(value, key, internalize(value, key, reviver));
       }
     } else if (lean) {
-      for (const key of Object.keys(value)) {
-        const replacement = internalize(value, key, reviver);
-        if (replacement === undefined) remove(value, key);
-        else define(value, key, replacement);
-      }
+      for (const key of Object.keys(value)) update(value, key, internalize(value, key, reviver));
     } else {
-      for (const key in value) {
-        const replacement = internalize(value, key, reviver);
-        if (replacement === undefined) remove(value, key);
-        else define(value, key, replacement);
-      }
+      for (const key in value) update(value, key, internalize(value, key, reviver));
     }
   }
   return reviver.call(holder, name, value);
 }
 
-// json5 2.2.3 runs in sloppy mode, where deleting a non-configurable property
-// fails silently, as Reflect does. json5 1.0.2 is compiled to strict mode,
-// where it throws, as `delete` does in this module.
-function remove(object: any, key: string): void {
-  if (v1) delete object[key];
-  else Reflect.deleteProperty(object, key);
-}
-
-// json5 2.2.3 throws when the reviver made the property non-configurable;
-// JSON.parse, and the lean mode, ignore the failed update.
-function define(object: object, key: string, value: unknown): void {
-  if (lean) Reflect.defineProperty(object, key, own(value));
-  else Object.defineProperty(object, key, own(value));
+// json5 2.2.3 runs in sloppy mode (delete fails silently, define throws);
+// json5 1.0.2 is strict (delete throws); lean ignores failed updates.
+function update(object: any, key: string, value: unknown): void {
+  if (value === undefined) {
+    if (v1) delete object[key];
+    else Reflect.deleteProperty(object, key);
+  } else (lean ? Reflect : Object).defineProperty(object, key, own(value));
 }
 
 function own(value: unknown): PropertyDescriptor {

@@ -4,7 +4,7 @@
 // and errors are the numbers of its SyntaxKind and ScanError, noted inline.
 import type { JSONScanner } from "./index.ts";
 
-export function createScanner(text: string, ignoreTrivia = false): JSONScanner {
+export function createScanner(text: string, ignoreTrivia: boolean | number = false): JSONScanner {
   const len = text.length;
   let pos = 0;
   // A token's value, or undefined while it's still the slice from
@@ -26,9 +26,9 @@ export function createScanner(text: string, ignoreTrivia = false): JSONScanner {
     let result = 0;
     while (digits < count) {
       const ch = text.charCodeAt(pos);
+      const lo = ch | 32;
       if (ch >= 48 && ch <= 57) result = result * 16 + ch - 48;
-      else if (ch >= 65 && ch <= 70) result = result * 16 + ch - 55;
-      else if (ch >= 97 && ch <= 102) result = result * 16 + ch - 87;
+      else if (lo >= 97 && lo <= 102) result = result * 16 + lo - 87;
       else break;
       pos++;
       digits++;
@@ -51,28 +51,25 @@ export function createScanner(text: string, ignoreTrivia = false): JSONScanner {
     if (text.charCodeAt(pos) === 48) pos++;
     else {
       pos++;
-      while (pos < text.length && isDigit(text.charCodeAt(pos))) pos++;
+      while (pos < len && isDigit(text.charCodeAt(pos))) pos++;
     }
-    if (pos < text.length && text.charCodeAt(pos) === 46 /* . */) {
+    if (pos < len && text.charCodeAt(pos) === 46 /* . */) {
       pos++;
-      if (pos < text.length && isDigit(text.charCodeAt(pos))) {
+      if (pos < len && isDigit(text.charCodeAt(pos))) {
         pos++;
-        while (pos < text.length && isDigit(text.charCodeAt(pos))) pos++;
+        while (pos < len && isDigit(text.charCodeAt(pos))) pos++;
       } else {
         scanError = 3; /* UnexpectedEndOfNumber */
         return text.substring(start, pos);
       }
     }
     let end = pos;
-    if (
-      pos < text.length &&
-      (text.charCodeAt(pos) === 69 || text.charCodeAt(pos) === 101) /* E e */
-    ) {
+    if (pos < len && (text.charCodeAt(pos) === 69 || text.charCodeAt(pos) === 101) /* E e */) {
       pos++;
-      if ((pos < text.length && text.charCodeAt(pos) === 43) || text.charCodeAt(pos) === 45) pos++;
-      if (pos < text.length && isDigit(text.charCodeAt(pos))) {
+      if ((pos < len && text.charCodeAt(pos) === 43) || text.charCodeAt(pos) === 45) pos++;
+      if (pos < len && isDigit(text.charCodeAt(pos))) {
         pos++;
-        while (pos < text.length && isDigit(text.charCodeAt(pos))) pos++;
+        while (pos < len && isDigit(text.charCodeAt(pos))) pos++;
         end = pos;
       } else scanError = 3;
     }
@@ -89,6 +86,10 @@ export function createScanner(text: string, ignoreTrivia = false): JSONScanner {
         break;
       }
       const ch = text.charCodeAt(pos);
+      if (ch > 34 && ch !== 92) {
+        pos++;
+        continue;
+      }
       if (ch === 34 /* " */) {
         result += text.substring(start, pos);
         pos++;
@@ -101,40 +102,14 @@ export function createScanner(text: string, ignoreTrivia = false): JSONScanner {
           scanError = 2;
           break;
         }
-        switch (text.charCodeAt(pos++)) {
-          case 34:
-            result += '"';
-            break;
-          case 92:
-            result += "\\";
-            break;
-          case 47:
-            result += "/";
-            break;
-          case 98:
-            result += "\b";
-            break;
-          case 102:
-            result += "\f";
-            break;
-          case 110:
-            result += "\n";
-            break;
-          case 114:
-            result += "\r";
-            break;
-          case 116:
-            result += "\t";
-            break;
-          case 117: {
-            const ch3 = scanHexDigits(4);
-            if (ch3 >= 0) result += String.fromCharCode(ch3);
-            else scanError = 4; /* InvalidUnicode */
-            break;
-          }
-          default:
-            scanError = 5; /* InvalidEscapeCharacter */
-        }
+        const ch2 = text.charCodeAt(pos++);
+        const esc = '"\\/bfnrt'.indexOf(String.fromCharCode(ch2));
+        if (esc >= 0) result += '"\\/\b\f\n\r\t'[esc]!;
+        else if (ch2 === 117) {
+          const ch3 = scanHexDigits(4);
+          if (ch3 >= 0) result += String.fromCharCode(ch3);
+          else scanError = 4; /* InvalidUnicode */
+        } else scanError = 5; /* InvalidEscapeCharacter */
         start = pos;
         continue;
       }
@@ -161,6 +136,21 @@ export function createScanner(text: string, ignoreTrivia = false): JSONScanner {
   }
 
   function scanNext(): number {
+    if (ignoreTrivia) {
+      while (pos < len) {
+        const ch = text.charCodeAt(pos);
+        if (ch === 32 || ch === 9) pos++;
+        else if (ch === 10 || ch === 13) {
+          pos++;
+          if (ch === 13 && text.charCodeAt(pos) === 10) pos++;
+          lineNumber++;
+          tokenLineStartOffset = pos;
+        } else if (ignoreTrivia !== 2 && ch === 47 && text.charCodeAt(pos + 1) === 47) {
+          pos += 2;
+          while (pos < len && text.charCodeAt(pos) !== 10 && text.charCodeAt(pos) !== 13) pos++;
+        } else break;
+      }
+    }
     value = "";
     scanError = 0;
     tokenOffset = pos;
@@ -183,6 +173,7 @@ export function createScanner(text: string, ignoreTrivia = false): JSONScanner {
       tokenLineStartOffset = pos;
       return sliced(14); /* LineBreakTrivia */
     }
+    if (code >= 48 && code <= 57) return ((value = scanNumber()), (token = 11));
     switch (code) {
       case 123 /* { */:
         pos++;
@@ -253,18 +244,6 @@ export function createScanner(text: string, ignoreTrivia = false): JSONScanner {
         if (pos === len || !isDigit(text.charCodeAt(pos))) return (token = 16);
         value += scanNumber();
         return (token = 11); /* NumericLiteral */
-      case 48:
-      case 49:
-      case 50:
-      case 51:
-      case 52:
-      case 53:
-      case 54:
-      case 55:
-      case 56:
-      case 57:
-        value = scanNumber();
-        return (token = 11);
     }
     // A keyword, or else an unknown word, read whole.
     while (pos < len && isUnknownContentCharacter(code)) code = text.charCodeAt(++pos);
@@ -280,14 +259,14 @@ export function createScanner(text: string, ignoreTrivia = false): JSONScanner {
   function scanNextNonTrivia(): number {
     let result: number;
     do result = scanNext();
-    while (result >= 12 && result <= 15);
+    while (result === 12 || result === 13);
     return result;
   }
 
   return {
     setPosition,
     getPosition: () => pos,
-    scan: ignoreTrivia ? scanNextNonTrivia : scanNext,
+    scan: ignoreTrivia === true ? scanNextNonTrivia : scanNext,
     getToken: () => token,
     getTokenValue: () => (value ??= text.substring(valueStart, valueEnd)),
     getTokenOffset: () => tokenOffset,

@@ -35,9 +35,28 @@ describe("jsonc-parser", () => {
   });
 
   it('assigns "__proto__", so it sets the prototype', () => {
-    const value = ours.parse('{"__proto__": {"polluted": 1}}');
-    expect(Object.hasOwn(value, "__proto__")).toBe(false);
-    expect(value.polluted).toBe(1);
+    const pad = " ".repeat(1030);
+    for (const prefix of ["", pad]) {
+      for (const text of [
+        '{"__proto__": {"polluted": 1}}',
+        '{"\\u005f_proto__": {"polluted": 1}}',
+      ]) {
+        const value = ours.parse(prefix + text);
+        expect(Object.hasOwn(value, "__proto__")).toBe(false);
+        expect(value.polluted).toBe(1);
+      }
+    }
+    Object.defineProperty(Object.prototype, "__tinyjson5_ro__", {
+      value: 1,
+      writable: false,
+      configurable: true,
+    });
+    try {
+      for (const prefix of ["", pad])
+        expect(() => ours.parse(prefix + '{"__tinyjson5_ro__": 2}')).toThrow(TypeError);
+    } finally {
+      delete (Object.prototype as Record<string, unknown>).__tinyjson5_ro__;
+    }
   });
 
   it("indents by 200 characters with undefined, as its table runs out at 199", () => {
@@ -106,6 +125,19 @@ describe("jsonc-parser", () => {
     expect(edits).toEqual(original);
     expect(() => ours.applyEdits("abc", edits)).toThrow("Overlapping edit");
     expect(() => ours.applyEdits("abcde", edits.concat(edits))).toThrow("Overlapping edit");
+  });
+
+  it("matches modify when inserting undefined or non-JSON values into an array", () => {
+    const opts = { formattingOptions: { insertSpaces: true, tabSize: 2 } };
+    for (const [text, path, value] of [
+      ["[]", [-1], undefined],
+      ["[1]", [-1], undefined],
+      ["[]", [0], () => {}],
+      ["[1]", [0], Symbol("x")],
+    ] as const)
+      expect(ours.modify(text, [...path], value, opts)).toEqual(
+        theirs.modify(text, [...path], value, opts),
+      );
   });
 
   it("names error codes without reading the exported enum", () => {
