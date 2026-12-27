@@ -54,11 +54,14 @@ describe("built entries", () => {
   it.each(Object.entries(ENTRIES).filter(([name]) => PARSERS.includes(name)))(
     "%s words every error its parser raises",
     (name, file) => {
-      const entry = readFileSync(file, "utf8");
+      const dir = dirname(file);
+      let entry = readFileSync(file, "utf8");
+      const facade = /^export \{[\s\S]*?\} from "\.\/([^"]+\.mjs)";?\s*$/.exec(entry)?.[1];
+      if (facade) entry = readFileSync(join(dir, facade), "utf8");
       const chunk = /from "\.\/(parse-[\w-]+\.mjs)"/.exec(entry)?.[1];
       const table = /\bMESSAGES = `([^`]*)`/.exec(entry)?.[1]?.split("\n");
       expect(chunk && table, name).toBeTruthy();
-      const found = raised(readFileSync(join(dirname(file), chunk!), "utf8"));
+      const found = raised(readFileSync(join(dir, chunk!), "utf8"));
       // Every parser rejects a node after a document without a marker
       // between, so the scan still finds its codes.
       expect(found).toContain(codes.DOCUMENT_END);

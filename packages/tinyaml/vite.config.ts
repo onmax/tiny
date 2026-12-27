@@ -15,19 +15,19 @@ export const MODES = {
   yamljs: { yamljs: "src/yamljs/index.ts" },
   js5: { "js-yaml-v5": "src/js-yaml-v5/index.ts" },
 };
-// The linter, its ESLint plugin, Vite Doctor extension and CLI use tinyaml's
-// own API, so they build in `spec` mode, but apart from `index` so that its
-// build stays the same.
-const TOOLS = {
+// The linter, its ESLint plugin, Vite Doctor extension, CLI and TypeScript's
+// content mapper all use tinyaml's own `spec` API, so they build together
+// with `index` and share its `parse` chunk and `src/index.ts` code.
+const SPEC_EXTRAS = {
   linter: "src/linter.ts",
   doctor: "src/doctor.ts",
   eslint: "src/eslint.ts",
   cli: "src/cli.ts",
+  mapper: "src/mapper.ts",
 };
-// TypeScript's content mapper, which TypeScript runs and no entry imports,
-// builds on its own too, so no other build changes.
-const MAPPER = { mapper: "src/mapper.ts" };
-const BUILDS = [...Object.entries(MODES), ["spec", TOOLS] as const, ["spec", MAPPER] as const];
+const BUILDS = Object.entries(MODES).map(([mode, entry]) =>
+  mode === "spec" ? ([mode, { ...entry, ...SPEC_EXTRAS }] as const) : ([mode, entry] as const),
+);
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 const MODE = here("src/core/mode.ts");
 
@@ -75,7 +75,7 @@ export default defineConfig({
     // The CLI and the Doctor extension run in Node.
     deps: { neverBundle: [/^node:/] },
     fixedExtension: true,
-    dts: entry !== MAPPER,
+    dts: true,
     clean: true,
     publint: true,
     // The parser in a module of its own: V8 runs it a few percent slower
