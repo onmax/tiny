@@ -23,5 +23,6 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           for source in packages/*/src; do
+            git diff --quiet "$BASE" HEAD -- "$source" && continue
             npx --yes vite-doctor@0.9.4 "$source" --strict --no-cache --max-warnings 0 --since "$BASE" --format text
           done
