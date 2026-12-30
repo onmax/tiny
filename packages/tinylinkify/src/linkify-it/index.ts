@@ -480,6 +480,7 @@ proto.match = function match(text: string) {
   if (this.re.schema_test.test(text)) {
     const r = this.re;
     const defer =
+      this.normalize === normalize &&
       this.testSchemaAt === testSchemaAt &&
       r.schema_search?.exec === EXEC &&
       r.email_fuzzy_global?.exec === EXEC &&
@@ -492,14 +493,13 @@ proto.match = function match(text: string) {
     re = r.schema_search;
     re.lastIndex = 0;
     while ((m = re.exec(text)) !== null) {
-      const pos = re.lastIndex;
-      len = defer ? Infinity : this.testSchemaAt(text, m[2], pos);
+      len = defer ? Infinity : this.testSchemaAt(text, m[2], re.lastIndex);
       if (len)
         type_schemed.push({
           schema: m[2],
           index: m.index + m[1].length,
-          lastIndex: pos + len,
-          pos: defer ? pos : undefined,
+          lastIndex: m.index + m[0].length + len,
+          pos: defer ? re.lastIndex : 0,
         });
     }
   }
@@ -564,7 +564,7 @@ proto.match = function match(text: string) {
       if (len) {
         // Choose again, now that its end is known.
         candidate.lastIndex = candidate.pos + len;
-        candidate.pos = undefined;
+        candidate.pos = 0;
       } else indexes[0]!++;
       continue;
     }
@@ -622,13 +622,14 @@ proto.tlds = function tlds(list: string | string[], keepOld?: boolean) {
   return this;
 };
 
-proto.normalize = function normalize(match: Match) {
+function normalize(match: Match) {
   if (!match.schema) match.url = `http://${match.url}`;
 
   if (match.schema === "mailto:" && !/^mailto:/i.test(match.url)) {
     match.url = `mailto:${match.url}`;
   }
-};
+}
+proto.normalize = normalize;
 
 proto.onCompile = function onCompile() {};
 

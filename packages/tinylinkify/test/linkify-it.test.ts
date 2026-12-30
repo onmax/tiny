@@ -126,6 +126,23 @@ describe("tinylinkify/linkify-it", () => {
     expect(l.match("x:a,https://a.com")).toHaveLength(1);
   });
 
+  it("initializes covered patterns before an overridden default normalizer runs", () => {
+    const l = LinkifyIt();
+    l.normalize = () => expect(l.re.http).toBeInstanceOf(RegExp);
+    expect(l.match("a.com/,https://a.com")).toHaveLength(1);
+  });
+
+  it("uses the matched schema length when a custom search advances lastIndex", () => {
+    const l = LinkifyIt({ "id:": { validate: /^a/ } });
+    const search = l.re.schema_search!;
+    search.exec = (text) => {
+      const match = RegExp.prototype.exec.call(search, text);
+      if (match) search.lastIndex++;
+      return match;
+    };
+    expect(l.match("id:aa")?.[0]?.raw).toBe("id:a");
+  });
+
   it("still throws for a covered alias of a disabled schema", () => {
     for (const make of [LinkifyIt, Original]) {
       const l = make({ "x:": { validate: /^\S+/ } }).add("http:", null);
