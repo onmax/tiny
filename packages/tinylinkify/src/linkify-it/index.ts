@@ -476,6 +476,10 @@ proto.match = function match(text: string) {
   if (r.schema_test.test(text)) {
     const defer =
       this.testSchemaAt === testSchemaAt &&
+      r.schema_search?.exec === EXEC &&
+      r.email_fuzzy_global?.exec === EXEC &&
+      r.link_fuzzy_global?.exec === EXEC &&
+      r.link_no_ip_fuzzy_global?.exec === EXEC &&
       skip?.patterns?.every(stateless) &&
       stateless(r.http) &&
       stateless(r.no_http) &&

@@ -121,4 +121,17 @@ describe("tinylinkify/linkify-it", () => {
     expect(found[0]).toEqual(["https://a.com/,id:a", "id:a"]);
     expect(found[0]).toEqual(found[1]);
   });
+
+  it("keeps earlier matches when a fuzzy search changes their schema", () => {
+    const found = [LinkifyIt, Original].map((make) => {
+      const l = make({ "id:": { validate: /^a/ } });
+      l.re.email_fuzzy_global!.exec = () => {
+        l.add("id:", { validate: /^z/ });
+        return null;
+      };
+      return l.match("id:a")?.map((m) => m.raw);
+    });
+    expect(found[0]).toEqual(["id:a"]);
+    expect(found[0]).toEqual(found[1]);
+  });
 });
