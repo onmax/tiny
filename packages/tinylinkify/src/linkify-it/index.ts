@@ -3,7 +3,7 @@
 // with the same instance properties, `re` sources, validators and errors. It
 // follows linkify-it's code closely, and the README lists where it differs:
 // the Unicode punctuation class comes from the engine, and `match` skips the
-// fuzzy scans that can't match.
+// fuzzy scans that can't match and the schemas inside a link it already has.
 import reFactory from "./re.ts";
 
 export type Validate = (text: string, pos: number, self: LinkifyIt) => number | boolean;
@@ -71,15 +71,24 @@ const INDEX_OF = String.prototype.indexOf;
 // flag, or given its own methods gets linkify-it's two calls.
 const own = new WeakSet<RegExp>();
 
+// The validators made here. How often and in what order they run changes no
+// result, so `match` leaves them for last and runs only those it needs. A
+// function of yours still runs on every hit, in order, as in linkify-it.
+const pure = new WeakSet<Validate>();
+
+function pureValidator(validate: Validate) {
+  pure.add(validate);
+  return validate;
+}
+
 // A validator that compiles its regular expression on first use, from the
 // instance's `re`, since the host parts change with the TLDs.
-const lazy =
-  (
-    name: string,
-    source: (re: Record<string, any>) => string,
-    check?: (text: string, pos: number) => boolean,
-  ) =>
-  (text: string, pos: number, self: any) => {
+const lazy = (
+  name: string,
+  source: (re: Record<string, any>) => string,
+  check?: (text: string, pos: number) => boolean,
+) =>
+  pureValidator((text: string, pos: number, self: any) => {
     const tail = text.slice(pos);
     if (!self.re[name]) own.add((self.re[name] = new RegExp(source(self.re), "i")));
     const re = self.re[name];
@@ -98,7 +107,7 @@ const lazy =
       return tail.match(re)![0].length;
     }
     return 0;
-  };
+  });
 
 const defaultSchemas: Record<string, any> = {
   "http:": {
@@ -134,11 +143,11 @@ const tlds_default =
   "biz|com|edu|gov|net|org|pro|web|xxx|aero|asia|coop|info|museum|name|shop|рф".split("|");
 
 function createValidator(re: RegExp) {
-  return (text: string, pos: number) => {
+  return pureValidator((text: string, pos: number) => {
     const tail = text.slice(pos);
     if (re.test(tail)) return tail.match(re)![0].length;
     return 0;
-  };
+  });
 }
 
 function createNormalizer() {
@@ -299,6 +308,8 @@ interface Candidate {
   schema: string;
   index: number;
   lastIndex: number;
+  /** Where to validate from, on a hit not validated yet. */
+  pos?: number | undefined;
 }
 
 function choose(a: Candidate | undefined, b: Candidate | undefined) {
@@ -465,13 +476,14 @@ proto.match = function match(text: string) {
     re = this.re.schema_search;
     re.lastIndex = 0;
     while ((m = re.exec(text)) !== null) {
+      const index = m.index + m[1].length;
+      if (pure.has(this.__compiled__[m[2].toLowerCase()]?.validate)) {
+        type_schemed.push({ schema: m[2], index, lastIndex: Infinity, pos: re.lastIndex });
+        continue;
+      }
       len = this.testSchemaAt(text, m[2], re.lastIndex);
       if (len) {
-        type_schemed.push({
-          schema: m[2],
-          index: m.index + m[1].length,
-          lastIndex: m.index + m[0].length + len,
-        });
+        type_schemed.push({ schema: m[2], index, lastIndex: m.index + m[0].length + len });
       }
     }
   }
@@ -532,17 +544,28 @@ proto.match = function match(text: string) {
 
     if (!candidate) break;
 
+    if (candidate.pos !== undefined && candidate.index >= lastIndex) {
+      len = this.testSchemaAt(text, candidate.schema, candidate.pos);
+      if (len) {
+        // Choose again, now that its end is known.
+        candidate.lastIndex = candidate.pos + len;
+        candidate.pos = undefined;
+      } else indexes[0]!++;
+      continue;
+    }
+
     if (candidate === candidates[0]) indexes[0]!++;
     else if (candidate === candidates[1]) indexes[1]!++;
     else indexes[2]!++;
 
     if (candidate.index < lastIndex) continue;
 
-    const match = new Match(text, candidate.schema, candidate.index, candidate.lastIndex);
-    this.__compiled__[match.schema].normalize(match, this);
-    result.push(match);
+    result.push(new Match(text, candidate.schema, candidate.index, candidate.lastIndex));
     lastIndex = candidate.lastIndex;
   }
+
+  // Once every validator has run, as a normalizer may change the instance.
+  for (const match of result) this.__compiled__[match.schema].normalize(match, this);
 
   if (result.length) return result;
 

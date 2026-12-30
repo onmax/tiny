@@ -1,8 +1,12 @@
 // What tinylinkify/linkify-it does beyond what linkify-it's own tests and the
 // fuzzer check (scripts/linkify-it-tests.ts, scripts/fuzz.ts).
 import { createRequire } from "node:module";
+import original from "linkify-it";
 import { describe, expect, it } from "vite-plus/test";
 import LinkifyIt from "../src/linkify-it/index.ts";
+
+// Its types only allow `new`.
+const Original = original as unknown as typeof LinkifyIt;
 
 describe("tinylinkify/linkify-it", () => {
   it("is what require() returns, as linkify-it's CommonJS build is", () => {
@@ -43,5 +47,49 @@ describe("tinylinkify/linkify-it", () => {
     expect(
       LinkifyIt().tlds(["onion", "local", "internal"], true).re.link_fuzzy_global!.source.length,
     ).toBeLessThan(15_000);
+  });
+
+  it.each([
+    "https://a.com/1,https://b.com/2,//c.com,mailto:a@b.co,d.com",
+    "https://a.com/1<https://b.com/2,x https://c.com",
+    "a.com/?u=https://b.com,https://c.com https://d.com",
+    "x@a.com,https://b.com/x,y@c.com",
+    "mailto:a@b.co,https://c.com",
+    "https://,https://a.com,http://!,http://b.com",
+    "//a.com/b //a.com,//b.com ///c.com",
+    "id:a,id:b git://a.com/,git://b.com",
+  ])("finds what linkify-it finds in %s", (text) => {
+    const found = [LinkifyIt, Original].map((make) =>
+      make({ "git:": "http:", "id:": { validate: /^\w+/ } }).match(text),
+    );
+    expect(found[0]).not.toBeNull();
+    expect(JSON.stringify(found[0])).toBe(JSON.stringify(found[1]));
+  });
+
+  it("runs a validator function on every hit, in order and before any normalizer", () => {
+    const calls = [LinkifyIt, Original].map((make) => {
+      const log: (string | number)[] = [];
+      const l = make({
+        "id:": {
+          validate: (_text: string, pos: number) => log.push(pos) && 1,
+          normalize: (m: { index: number }) => void log.push(`normalize ${m.index}`),
+        },
+      });
+      l.match("id:a https://a.com/,id:b,id:c id:d");
+      return log;
+    });
+    expect(calls[0]).toEqual([3, 23, 28, 33, "normalize 0", "normalize 30"]);
+    expect(calls[0]).toEqual(calls[1]);
+  });
+
+  it("validates with the schemas it started with when a normalizer changes them", () => {
+    const urls = [LinkifyIt, Original].map((make) => {
+      const l = make({
+        "id:": { validate: /^\w+/, normalize: () => void l.add("ftp:", { validate: /^/ }) },
+      });
+      return l.match("id:a ftp://a.com")?.map((m) => m.url);
+    });
+    expect(urls[0]).toEqual(["id:a", "ftp://a.com"]);
+    expect(urls[0]).toEqual(urls[1]);
   });
 });
