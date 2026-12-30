@@ -92,4 +92,33 @@ describe("tinylinkify/linkify-it", () => {
     expect(urls[0]).toEqual(["id:a", "ftp://a.com"]);
     expect(urls[0]).toEqual(urls[1]);
   });
+
+  it("keeps earlier matches when a validator changes their schema", () => {
+    const found = [LinkifyIt, Original].map((make) => {
+      const l = make({
+        "id:": { validate: /^a/ },
+        "x:": {
+          validate: () => {
+            l.add("id:", { validate: /^z/ });
+            return 1;
+          },
+        },
+      });
+      return l.match("id:a x:b")?.map((m) => m.raw);
+    });
+    expect(found[0]).toEqual(["id:a", "x:b"]);
+    expect(found[0]).toEqual(found[1]);
+  });
+
+  it("resets a global validator on a covered hit", () => {
+    const found = [LinkifyIt, Original].map((make) => {
+      const validate = /^a/g;
+      validate.lastIndex = 1;
+      return make({ "id:": { validate } })
+        .match("https://a.com/,id:a id:a")
+        ?.map((m) => m.raw);
+    });
+    expect(found[0]).toEqual(["https://a.com/,id:a", "id:a"]);
+    expect(found[0]).toEqual(found[1]);
+  });
 });

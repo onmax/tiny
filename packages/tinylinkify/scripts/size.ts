@@ -30,7 +30,7 @@ const entries: [string, string, string?][] = [
 const BUDGET: Record<string, number> = {
   tinylinkify: 2240,
   "tinylinkify/gfm": 2720,
-  "tinylinkify/linkify-it": 4160,
+  "tinylinkify/linkify-it": 4190,
 };
 
 // Code each entry must hold, as it reads once minified, and code it must

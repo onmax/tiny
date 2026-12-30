@@ -71,34 +71,23 @@ const INDEX_OF = String.prototype.indexOf;
 // flag, or given its own methods gets linkify-it's two calls.
 const own = new WeakSet<RegExp>();
 
-// The validators made here. How often and in what order they run changes no
-// result, so `match` leaves them for last and runs only those it needs. A
-// function of yours still runs on every hit, in order, as in linkify-it.
-const pure = new WeakSet<Validate>();
-
-function pureValidator(validate: Validate) {
-  pure.add(validate);
-  return validate;
-}
+const stateless = (re?: RegExp) =>
+  !re ||
+  (!re.global && !re.sticky && re.exec === EXEC && re.test === TEST && re[Symbol.match] === MATCH);
 
 // A validator that compiles its regular expression on first use, from the
 // instance's `re`, since the host parts change with the TLDs.
-const lazy = (
-  name: string,
-  source: (re: Record<string, any>) => string,
-  check?: (text: string, pos: number) => boolean,
-) =>
-  pureValidator((text: string, pos: number, self: any) => {
+const lazy =
+  (
+    name: string,
+    source: (re: Record<string, any>) => string,
+    check?: (text: string, pos: number) => boolean,
+  ) =>
+  (text: string, pos: number, self: any) => {
     const tail = text.slice(pos);
     if (!self.re[name]) own.add((self.re[name] = new RegExp(source(self.re), "i")));
     const re = self.re[name];
-    if (
-      own.has(re) &&
-      re.flags === "i" &&
-      re.exec === EXEC &&
-      re.test === TEST &&
-      re[Symbol.match] === MATCH
-    ) {
+    if (own.has(re) && re.flags === "i" && stateless(re)) {
       const m = re.exec(tail);
       return m && (!check || check(text, pos)) ? m[0].length : 0;
     }
@@ -107,7 +96,7 @@ const lazy = (
       return tail.match(re)![0].length;
     }
     return 0;
-  });
+  };
 
 const defaultSchemas: Record<string, any> = {
   "http:": {
@@ -143,11 +132,11 @@ const tlds_default =
   "biz|com|edu|gov|net|org|pro|web|xxx|aero|asia|coop|info|museum|name|shop|рф".split("|");
 
 function createValidator(re: RegExp) {
-  return pureValidator((text: string, pos: number) => {
+  return (text: string, pos: number) => {
     const tail = text.slice(pos);
     if (re.test(tail)) return tail.match(re)![0].length;
     return 0;
-  });
+  };
 }
 
 function createNormalizer() {
@@ -161,6 +150,7 @@ function createNormalizer() {
 // any fuzzy link needs to pass. A `re` that was replaced, or whose fuzzy
 // regular expressions were, gets no shortcuts.
 interface Shortcuts {
+  patterns: RegExp[] | undefined;
   link: RegExp;
   linkSource: string;
   email: RegExp;
@@ -197,6 +187,8 @@ function compile(self: any) {
   re.link_no_ip_fuzzy_global = RegExp(untpl(re.tpl_link_no_ip_fuzzy), "ig");
   re.host_fuzzy_test = RegExp(untpl(re.tpl_host_fuzzy_test), "i");
 
+  // A custom validator can change any earlier schema before we validate it.
+  let patterns: RegExp[] | undefined = [];
   const aliases: string[] = [];
 
   self.__compiled__ = {};
@@ -216,9 +208,14 @@ function compile(self: any) {
     self.__compiled__[name] = compiled;
 
     if (isObject(val)) {
-      if (isRegExp(val.validate)) compiled.validate = createValidator(val.validate);
-      else if (isFunction(val.validate)) compiled.validate = val.validate;
-      else schemaError(name, val);
+      if (isRegExp(val.validate)) {
+        const re = val.validate;
+        patterns?.push(re);
+        compiled.validate = createValidator(re);
+      } else if (isFunction(val.validate)) {
+        if (val !== defaultSchemas[name]) patterns = undefined;
+        compiled.validate = val.validate;
+      } else schemaError(name, val);
 
       if (isFunction(val.normalize)) compiled.normalize = val.normalize;
       else if (!val.normalize) compiled.normalize = createNormalizer();
@@ -268,6 +265,7 @@ function compile(self: any) {
       ? RegExp(`\\.(?:${re.src_tlds})`, "i")
       : undefined;
   shortcuts.set(re, {
+    patterns,
     link: re.link_no_ip_fuzzy_global,
     linkSource: re.link_no_ip_fuzzy_global.source,
     email: re.tpl_email_fuzzy === tpl_email_fuzzy ? re.email_fuzzy_global : /(?:)/,
@@ -442,10 +440,11 @@ proto.pretest = function pretest(text: string) {
   return this.re.pretest.test(text);
 };
 
-proto.testSchemaAt = function testSchemaAt(text: string, schema: string, pos: number) {
-  if (!this.__compiled__[schema.toLowerCase()]) return 0;
-  return this.__compiled__[schema.toLowerCase()].validate(text, pos, this);
-};
+function testSchemaAt(this: any, text: string, schema: string, pos: number) {
+  const rule = this.__compiled__[schema.toLowerCase()];
+  return rule ? rule.validate(text, pos, this) : 0;
+}
+proto.testSchemaAt = testSchemaAt;
 
 // The characters an email name has: `-;:&=+$,".`, letters, digits and `_`.
 const NAME = /[-;:&=+$,".\w]/;
@@ -472,23 +471,29 @@ proto.match = function match(text: string) {
 
   if (!text.length) return null;
 
-  if (this.re.schema_test.test(text)) {
-    re = this.re.schema_search;
+  const r = this.re;
+  const skip = shortcuts.get(r);
+  if (r.schema_test.test(text)) {
+    const defer =
+      this.testSchemaAt === testSchemaAt &&
+      skip?.patterns?.every(stateless) &&
+      stateless(r.http) &&
+      stateless(r.no_http) &&
+      stateless(r.mailto);
+    re = r.schema_search;
     re.lastIndex = 0;
     while ((m = re.exec(text)) !== null) {
-      const index = m.index + m[1].length;
-      if (pure.has(this.__compiled__[m[2].toLowerCase()]?.validate)) {
-        type_schemed.push({ schema: m[2], index, lastIndex: Infinity, pos: re.lastIndex });
-        continue;
-      }
-      len = this.testSchemaAt(text, m[2], re.lastIndex);
-      if (len) {
-        type_schemed.push({ schema: m[2], index, lastIndex: m.index + m[0].length + len });
-      }
+      const pos = re.lastIndex;
+      len = defer ? Infinity : this.testSchemaAt(text, m[2], pos);
+      if (len)
+        type_schemed.push({
+          schema: m[2],
+          index: m.index + m[1].length,
+          lastIndex: pos + len,
+          pos: defer ? pos : undefined,
+        });
     }
   }
-
-  const skip = shortcuts.get(this.re);
 
   if (this.__opts__.fuzzyLink && this.__compiled__["http:"]) {
     re = this.__opts__.fuzzyIP ? this.re.link_fuzzy_global : this.re.link_no_ip_fuzzy_global;
@@ -544,7 +549,7 @@ proto.match = function match(text: string) {
 
     if (!candidate) break;
 
-    if (candidate.pos !== undefined && candidate.index >= lastIndex) {
+    if (candidate.pos && candidate.index >= lastIndex) {
       len = this.testSchemaAt(text, candidate.schema, candidate.pos);
       if (len) {
         // Choose again, now that its end is known.
