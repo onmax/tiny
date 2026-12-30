@@ -75,7 +75,9 @@ const KINDS: [string, string][] = [
   ["number", "Quote it to keep the string, or write it as a JSON number."],
   ["date", "Quote it so every reader gets the same string."],
 ];
-const names = new Intl.ListFormat("en");
+// By hand, since creating an Intl.ListFormat takes longer than loading the linter.
+const list = (names: string[]) =>
+  names.length < 3 ? names.join(" and ") : `${names.slice(0, -1).join(", ")}, and ${names.at(-1)}`;
 
 const blank = (ch: string | undefined) => ch === " " || ch === "\t" || ch === "\n";
 
@@ -205,7 +207,7 @@ export function lint(text: string): Diagnostic[] {
       line,
       column,
       offset,
-      message: `\`${token}\` loads as the string "${token}", but ${names.format(readers)} read${readers.length > 1 ? "" : "s"} it as a ${name}.`,
+      message: `\`${token}\` loads as the string "${token}", but ${list(readers)} read${readers.length > 1 ? "" : "s"} it as a ${name}.`,
       fix,
     }));
 }

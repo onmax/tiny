@@ -37,11 +37,16 @@ describe("lint", () => {
       "tinyaml/ambiguous-value 5:5",
       "tinyaml/ambiguous-value 5:9",
     ]);
-    expect(lint("- no")[0]?.message).toBe(
-      '`no` loads as the string "no", but PyYAML and yaml\'s YAML 1.1 schema read it as a boolean.',
-    );
-    expect(lint("- y")[0]?.message).toBe(
-      '`y` loads as the string "y", but yaml\'s YAML 1.1 schema reads it as a boolean.',
+  });
+
+  it.each([
+    ["y", "yaml's YAML 1.1 schema reads it as a boolean"],
+    ["no", "PyYAML and yaml's YAML 1.1 schema read it as a boolean"],
+    ["1_000", "@std/yaml, PyYAML, and yaml's YAML 1.1 schema read it as a number"],
+    ["0b1", "js-yaml 4, @std/yaml, PyYAML, and yaml's YAML 1.1 schema read it as a number"],
+  ])("lists the readers that differ on %s", (value, differ) => {
+    expect(lint(`- ${value}`)[0]?.message).toBe(
+      `\`${value}\` loads as the string "${value}", but ${differ}.`,
     );
   });
 
