@@ -75,6 +75,7 @@ export function plan(project: Project, names: string[], ranges: Record<Tiny, str
   const skipped: Skipped[] = [];
   // Each dependency, as its package.json and name, with an import that
   // stays, and with one that moves.
+  const blockedEverywhere = new Set<string>();
   const blocked = new Set<string>();
   const moved = new Set<string>();
 
@@ -90,8 +91,8 @@ export function plan(project: Project, names: string[], ranges: Record<Tiny, str
     // everywhere if no one package.json owns its imports.
     const keep = (name: string) => {
       const owner = ownerOf(declaredByName, name, file);
-      const owners = owner ? [owner] : declaredByName.get(name)!.byDir.values();
-      for (const { manifest } of owners) blocked.add(`${manifest}\0${name}`);
+      if (owner) blocked.add(`${owner.manifest}\0${name}`);
+      else blockedEverywhere.add(name);
     };
     const result = findSpecifiers(before, file);
     if ("error" in result) {
@@ -143,7 +144,7 @@ export function plan(project: Project, names: string[], ranges: Record<Tiny, str
           decision.reason ??
           `a mock of ${library} in this file stands in for an import of it that stays`;
         skipped.push({ file, line, specifier: value, reason });
-        if (owner) blocked.add(`${owner.manifest}\0${library}`);
+        keep(library);
         return undefined;
       }
       moved.add(`${owner!.manifest}\0${library}`);
@@ -172,7 +173,7 @@ export function plan(project: Project, names: string[], ranges: Record<Tiny, str
       project.root,
       manifest,
       own,
-      (name) => blocked.has(`${manifest}\0${name}`),
+      (name) => blockedEverywhere.has(name) || blocked.has(`${manifest}\0${name}`),
       (name) => moved.has(`${manifest}\0${name}`),
       ranges,
     );

@@ -634,6 +634,10 @@ const { match } = require("linkify-it");
     const { edits, skipped } = migrate(root, ["js-yaml"]);
     expect(edits).toEqual([]);
     expect(skipped).toHaveLength(1);
+    expect(JSON.parse(read(root, "packages/a/package.json"))).toEqual({
+      dependencies: { "js-yaml": "^4.1.0" },
+      devDependencies: { "js-yaml": "^5.0.0" },
+    });
   });
 
   it("skips an import no package.json above it decides, when they disagree", () => {
@@ -645,6 +649,8 @@ const { match } = require("linkify-it");
     });
     const result = migrate(root, ["js-yaml"]);
     expect(read(root, "c/index.js")).toBe(`require("js-yaml");\n`);
+    expect(JSON.parse(read(root, "a/package.json")).dependencies).toEqual({ "js-yaml": "^4.1.0" });
+    expect(JSON.parse(read(root, "b/package.json")).dependencies).toEqual({ "js-yaml": "^5.0.0" });
     expect(result.skipped).toEqual([
       expect.objectContaining({ file: "c/index.js", line: 1, specifier: "js-yaml" }),
     ]);
