@@ -34,25 +34,25 @@ describe("comment-json", () => {
     }
   });
 
-  it("tokenizes many comments and an escape as esprima does, in linear time", () => {
-    const text = (n: number) => `{"a": "\\n",\n${"// b\n/* c */ ".repeat(n)}\n"d": 1}\n--> e`;
-    expect(ours.tokenize(text(50))).toEqual(tokens(text(50)));
-
-    const time = (n: number) => {
-      const input = text(n);
-      let best = Infinity;
-      for (let run = 0; run < 5; run++) {
-        const start = process.cpuUsage();
-        ours.tokenize(input);
-        const { user, system } = process.cpuUsage(start);
-        best = Math.min(best, user + system);
-      }
-      return best;
-    };
-    // 1 when the time grows with the comments, 2 when it grows with their square.
-    const slope = () => Math.log(time(16_000) / time(2000)) / Math.log(8);
-    expect(Math.min(slope(), slope())).toBeLessThan(1.5);
-  }, 60_000);
+  it("tokenizes many comments and an escape as esprima does, copying no list per comment", () => {
+    const text = `{"a": "\\n",\n${"// b\n/* c */ ".repeat(50)}\n"d": 1}\n--> e`;
+    const theirs = tokens(text);
+    // Either call per comment makes the time grow with the square of their number.
+    // Timing it instead isn't reliable: collecting garbage hides the slope on Node 22.
+    const concat = vi.spyOn(Array.prototype, "concat");
+    const shift = vi.spyOn(Array.prototype, "shift");
+    let result: unknown;
+    let calls: number;
+    try {
+      result = ours.tokenize(text);
+      calls = concat.mock.calls.length + shift.mock.calls.length;
+    } finally {
+      concat.mockRestore();
+      shift.mockRestore();
+    }
+    expect(result).toEqual(theirs);
+    expect(calls).toBe(0);
+  });
 
   it("registers no symbols for an array without comments", () => {
     const plain = () => ours.parse("[3, 1, 2, 5, 4]") as any;
