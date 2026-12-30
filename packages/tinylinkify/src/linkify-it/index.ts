@@ -213,7 +213,7 @@ function compile(self: any) {
         patterns?.push(re);
         compiled.validate = createValidator(re);
       } else if (isFunction(val.validate)) {
-        if (val !== defaultSchemas[name]) patterns = undefined;
+        if (!Object.values(defaultSchemas).includes(val)) patterns = undefined;
         compiled.validate = val.validate;
       } else schemaError(name, val);
 
@@ -235,9 +235,12 @@ function compile(self: any) {
   // Aliases, once their targets are compiled. A missing target is skipped
   // silently, so disabling a schema doesn't break its aliases.
   aliases.forEach((alias) => {
-    if (!self.__compiled__[self.__schemas__[alias]]) return;
-    self.__compiled__[alias].validate = self.__compiled__[self.__schemas__[alias]].validate;
-    self.__compiled__[alias].normalize = self.__compiled__[self.__schemas__[alias]].normalize;
+    const target = self.__compiled__[self.__schemas__[alias]];
+    // Even a covered alias must throw if its target has no validator.
+    if (!target?.validate) patterns = undefined;
+    if (!target) return;
+    self.__compiled__[alias].validate = target.validate;
+    self.__compiled__[alias].normalize = target.normalize;
   });
 
   // The record for links found without a schema.
@@ -441,8 +444,8 @@ proto.pretest = function pretest(text: string) {
 };
 
 function testSchemaAt(this: any, text: string, schema: string, pos: number) {
-  const rule = this.__compiled__[schema.toLowerCase()];
-  return rule ? rule.validate(text, pos, this) : 0;
+  if (!this.__compiled__[schema.toLowerCase()]) return 0;
+  return this.__compiled__[schema.toLowerCase()].validate(text, pos, this);
 }
 proto.testSchemaAt = testSchemaAt;
 

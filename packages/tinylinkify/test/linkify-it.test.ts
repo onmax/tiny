@@ -110,6 +110,13 @@ describe("tinylinkify/linkify-it", () => {
     expect(found[0]).toEqual(found[1]);
   });
 
+  it("still throws for a covered alias of a disabled schema", () => {
+    for (const make of [LinkifyIt, Original]) {
+      const l = make({ "x:": { validate: /^\S+/ } }).add("http:", null);
+      expect(() => l.match("x:a,ftp:x")).toThrow(TypeError);
+    }
+  });
+
   it("resets a global validator on a covered hit", () => {
     const found = [LinkifyIt, Original].map((make) => {
       const validate = /^a/g;
