@@ -121,7 +121,7 @@ describe("tinylinkify/linkify-it", () => {
 
   it("initializes covered patterns before a custom normalizer runs", () => {
     const l = LinkifyIt({
-      "x:": { validate: /^\S+/, normalize: () => expect(l.re.http).toBeInstanceOf(RegExp) },
+      "x:": { validate: /^\S+/, normalize: (): void => expect(l.re.http).toBeInstanceOf(RegExp) },
     });
     expect(l.match("x:a,https://a.com")).toHaveLength(1);
   });
