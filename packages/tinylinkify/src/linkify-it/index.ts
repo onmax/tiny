@@ -217,8 +217,11 @@ function compile(self: any) {
         compiled.validate = val.validate;
       } else schemaError(name, val);
 
-      if (isFunction(val.normalize)) compiled.normalize = val.normalize;
-      else if (!val.normalize) compiled.normalize = createNormalizer();
+      if (isFunction(val.normalize)) {
+        // A normalizer may inspect patterns initialized by covered hits.
+        patterns = undefined;
+        compiled.normalize = val.normalize;
+      } else if (!val.normalize) compiled.normalize = createNormalizer();
       else schemaError(name, val);
 
       return;
@@ -474,16 +477,15 @@ proto.match = function match(text: string) {
 
   if (!text.length) return null;
 
-  const r = this.re;
-  const skip = shortcuts.get(r);
-  if (r.schema_test.test(text)) {
+  if (this.re.schema_test.test(text)) {
+    const r = this.re;
     const defer =
       this.testSchemaAt === testSchemaAt &&
       r.schema_search?.exec === EXEC &&
       r.email_fuzzy_global?.exec === EXEC &&
       r.link_fuzzy_global?.exec === EXEC &&
       r.link_no_ip_fuzzy_global?.exec === EXEC &&
-      skip?.patterns?.every(stateless) &&
+      shortcuts.get(r)?.patterns?.every(stateless) &&
       stateless(r.http) &&
       stateless(r.no_http) &&
       stateless(r.mailto);
@@ -502,6 +504,7 @@ proto.match = function match(text: string) {
     }
   }
 
+  const skip = shortcuts.get(this.re);
   if (this.__opts__.fuzzyLink && this.__compiled__["http:"]) {
     re = this.__opts__.fuzzyIP ? this.re.link_fuzzy_global : this.re.link_no_ip_fuzzy_global;
     re.lastIndex = 0;

@@ -110,6 +110,22 @@ describe("tinylinkify/linkify-it", () => {
     expect(found[0]).toEqual(found[1]);
   });
 
+  it("searches the schemas installed by a custom schema test", () => {
+    const l = LinkifyIt();
+    l.re.schema_test!.test = () => {
+      l.add("id:", { validate: /^a/ });
+      return true;
+    };
+    expect(l.match("id:a")?.[0]?.raw).toBe("id:a");
+  });
+
+  it("initializes covered patterns before a custom normalizer runs", () => {
+    const l = LinkifyIt({
+      "x:": { validate: /^\S+/, normalize: () => expect(l.re.http).toBeInstanceOf(RegExp) },
+    });
+    expect(l.match("x:a,https://a.com")).toHaveLength(1);
+  });
+
   it("still throws for a covered alias of a disabled schema", () => {
     for (const make of [LinkifyIt, Original]) {
       const l = make({ "x:": { validate: /^\S+/ } }).add("http:", null);
