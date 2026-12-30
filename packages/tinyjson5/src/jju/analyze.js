@@ -1,14 +1,14 @@
 // jju 1.4.0's lib/analyze.js (MIT, Copyright (c) 2013 Alex Kocharin), unchanged
-// but for imports in place of require(), the exports at the end, and
-// assignments that fail silently, as in sloppy mode, marked "tinyjson5".
+// but for imports in place of require(), an export in place of module.exports,
+// and changes marked "tinyjson5": a search that stops at its answer, and
+// assignments that fail silently, as in sloppy mode.
 import { tokenize } from './parse.js'
 import { sloppySet } from './sloppy.js'
-const module = { exports: {} }
 
 
 
 
-module.exports.analyze = function analyzeJSON(input, options) {
+function analyzeJSON(input, options) {
   if (options == null) options = {}
 
   if (!Array.isArray(input)) {
@@ -76,7 +76,10 @@ module.exports.analyze = function analyzeJSON(input, options) {
     if (input[i].type === 'separator' && input[i].raw === ',') {
       for (var j=i+1; j<input.length; j++) {
         if (input[j].type === 'literal' || input[j].type === 'key') break
-        if (input[j].type === 'separator') result.has_trailing_comma = true
+        if (input[j].type === 'separator') {
+          result.has_trailing_comma = true
+          break // tinyjson5: nothing after this changes the result
+        }
       }
     }
   }
@@ -92,5 +95,4 @@ module.exports.analyze = function analyzeJSON(input, options) {
   return result
 }
 
-const exported_analyze = module.exports.analyze
-export { exported_analyze as analyze }
+export { analyzeJSON as analyze }

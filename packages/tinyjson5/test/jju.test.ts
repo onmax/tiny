@@ -76,4 +76,82 @@ describe("jju", () => {
     };
     expect(error(ours)).toEqual(error(theirs));
   });
+
+  it.each([
+    [
+      "changes at every depth",
+      '{"a": {"b": [1, {"c": 2}]}, "d": 3}',
+      { a: { b: [3, { c: { d: 1 } }, 5], z: 1 }, d: [1] },
+    ],
+    [
+      "additions, changes and deletions",
+      "{\n  a: {x: 1}, // one\n  b: 2, /* two */\n  c: [1, 2, 3],\n}",
+      { new: 0, a: { x: 2, y: 3 }, c: [4], d: { e: [] } },
+    ],
+    ["values that get longer and shorter", "[[1, 2], 3, {a: 1}, 4]", [1, [2, 3], 4, { b: 5 }, 6]],
+    ["repeated keys", "{a: 1, b: 2, a: 3, c: 4}", { a: 5, b: 2, c: 6 }],
+    [
+      "a repeated key with another's child between",
+      "{a: {}, b: {y: 5}, a: {y: 3}}",
+      { a: { y: 4 }, b: { y: 5 } },
+    ],
+    [
+      "keys that are equal as numbers",
+      "{1: 'a', '01': 'b', 0x2: 'c'}",
+      { 1: "a", "01": "d", 2: "e" },
+    ],
+    ["reserved keys", "{toString: 1, a: {__proto__: 2, b: 3}}", { toString: 4, a: { b: 5, c: 6 } }],
+  ])("updates %s to the text jju does", (_, text, value) => {
+    const update = (api: typeof ours) => {
+      try {
+        return api.update(text, value);
+      } catch (e) {
+        return String(e);
+      }
+    };
+    expect(update(ours)).toBe(update(theirs));
+  });
+
+  it("replaces a value with one of more tokens than fit on the call stack", () => {
+    const value = { a: Array.from({ length: 100_000 }, (_, i) => i), b: 2 };
+    expect(ours.parse(ours.update('{"a": null, "b": 1}', value))).toEqual(
+      ours.parse(JSON.stringify(value)),
+    );
+  });
+
+  // Quadratic work takes 256 times as long on 16 times the input, linear 16.
+  it.each([
+    [
+      "changing every value",
+      500,
+      (n: number) => {
+        const object = (value: number) =>
+          Object.fromEntries(Array.from({ length: n }, (_, i) => [`k${i}`, value]));
+        const [text, value] = [JSON.stringify(object(1), null, 2), object(2)];
+        return () => ours.update(text, value);
+      },
+    ],
+    [
+      "analyzing empty containers",
+      1000,
+      (n: number) => {
+        const text = `[${"[],".repeat(n)}[]]`;
+        return () => ours.analyze(text);
+      },
+    ],
+  ] as const)("takes linear time %s", (_, n, prepare) => {
+    const fastest = (size: number) => {
+      const work = prepare(size);
+      return Math.min(
+        ...Array.from({ length: 5 }, () => {
+          const start = process.cpuUsage();
+          work();
+          const { user, system } = process.cpuUsage(start);
+          return user + system;
+        }),
+      );
+    };
+    fastest(n);
+    expect(fastest(16 * n) / fastest(n)).toBeLessThan(64);
+  });
 });

@@ -1,10 +1,9 @@
 // jju 1.4.0's lib/parse.js (MIT, Copyright (c) 2013 Alex Kocharin), unchanged
-// but for imports in place of require(), the exports at the end, and changes
-// marked "tinyjson5": a faster way through strings, and assignments that fail
-// silently, as in sloppy mode.
+// but for imports in place of require(), exports in place of module.exports,
+// and changes marked "tinyjson5": a faster way through strings, and assignments
+// that fail silently, as in sloppy mode.
 import * as Uni from './unicode.js'
 import { sloppySet } from './sloppy.js'
-const module = { exports: {} }
 
 
 // RTFM: http://www.ecma-international.org/publications/files/ECMA-ST/Ecma-262.pdf
@@ -728,7 +727,7 @@ function parse(input, options) {
  * options - object
  * reviver - function
  */
-module.exports.parse = function parseJSON(input, options) {
+function parseJSON(input, options) {
   // support legacy functions
   if (typeof(options) === 'function') {
     options = {
@@ -770,7 +769,7 @@ module.exports.parse = function parseJSON(input, options) {
   }
 }
 
-module.exports.tokenize = function tokenizeJSON(input, options) {
+function tokenizeJSON(input, options) {
   if (options == null) options = {}
 
   sloppySet(options, '_tokenize', function(smth) {
@@ -779,11 +778,9 @@ module.exports.tokenize = function tokenizeJSON(input, options) {
   })
 
   var tokens = []
-  tokens.data = module.exports.parse(input, options)
+  tokens.data = parseJSON(input, options)
   return tokens
 }
 
 
-const exported_parse = module.exports.parse
-const exported_tokenize = module.exports.tokenize
-export { exported_parse as parse, exported_tokenize as tokenize }
+export { parseJSON as parse, tokenizeJSON as tokenize }

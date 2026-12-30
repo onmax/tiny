@@ -1,13 +1,13 @@
 // jju 1.4.0's lib/document.js (MIT, Copyright (c) 2013 Alex Kocharin), unchanged
-// but for imports in place of require(), the exports at the end, and
-// assignments and deletes that fail silently, as in sloppy mode, marked
-// "tinyjson5".
+// but for imports in place of require(), exports in place of module.exports,
+// branches that never run left out, and changes marked "tinyjson5": an index
+// that update finds tokens with, and assignments and deletes that fail
+// silently, as in sloppy mode.
 import { analyze } from './analyze.js'
 import { assert } from './assert.js'
 import { tokenize } from './parse.js'
 import { stringify } from './stringify.js'
 import { sloppyDelete, sloppySet } from './sloppy.js'
-const module = { exports: {} }
 
 
 
@@ -63,7 +63,45 @@ function arg_to_path(path) {
 //          {x:3, xxx: 111, y: [111,  {q: 1, e: 2}  ,333]  }
 // f('y',0) returns this       B^^^^^^^^^^^^^^^^^^^^^^^^E
 // then f('1',1) would reduce it to   B^^^^^^^^^^E
-function find_element_in_tokenlist(element, lvl, tokens, begin, end) {
+//
+// tinyjson5: update has an index, doc._index, of where the children of each
+// object/array it changes are, counted from its beginning. trail has the
+// index entries from the root to the parent, and gets the element's. Where two
+// children share a key, [begin, end] has what is between them too, so from
+// there on the loops below search the tokens as jju does.
+function find_element_in_tokenlist(element, lvl, doc, position, trail) {
+  var tokens = doc._tokens
+    , begin = position[0]
+    , end = position[1]
+    , parent = trail[lvl]
+    , child
+
+  if (doc._index && !parent.list) {
+    parent.list = []
+    parent.ids = new Map()
+    for (var i=begin; i<=end; i++) {
+      var key = index_key(tokens[i].stack[lvl])
+      if (key === undefined) continue
+      if (child && child.end === i-begin-1) {
+        // a separator always comes between two children
+        child.end++
+      } else if (parent.ids.has(key)) {
+        doc._index = null
+        break
+      } else {
+        child = { n: parent.list.length, begin: i-begin, end: i-begin }
+        parent.list.push(child)
+        parent.ids.set(key, child)
+      }
+    }
+  }
+  if (doc._index) {
+    child = parent.ids.get(index_key(element))
+    if (!child || tokens[begin + child.begin].stack[lvl] != element) return false
+    trail.push(child)
+    return [begin + child.begin, begin + child.end]
+  }
+
   while(tokens[begin].stack[lvl] != element) {
     if (begin++ >= end) return false
   }
@@ -71,6 +109,11 @@ function find_element_in_tokenlist(element, lvl, tokens, begin, end) {
     if (end-- < begin) return false
   }
   return [begin, end]
+}
+
+// tinyjson5: a number for keys that may be == to a number in a token's stack
+function index_key(key) {
+  return isNaN(key) ? key : +key
 }
 
 function is_whitespace(token_type) {
@@ -97,10 +140,10 @@ function find_last_non_ws_token(tokens, begin, end) {
  * when appending a new element of an object/array, we are trying to
  * figure out the style used on the previous element
  *
- * return {prefix, sep1, sep2, suffix}
+ * return {prefix, sep1, sep2, newline}
  *
  *      '    "key" :  "element"    \r\n'
- * prefix^^^^ sep1^ ^^sep2     ^^^^^^^^suffix
+ * prefix^^^^ sep1^ ^^sep2
  *
  * begin - the beginning of the object/array
  * end - last token of the last element (value or comma usually)
@@ -109,7 +152,6 @@ function detect_indent_style(tokens, is_array, begin, end, level) {
   var result = {
     sep1: [],
     sep2: [],
-    suffix: [],
     prefix: [],
     newline: [],
   }
@@ -280,8 +322,9 @@ Document.prototype.set = function(path, value) {
     find_first_non_ws_token(this._tokens, 0, this._tokens.length - 1),
     find_last_non_ws_token(this._tokens, 0, this._tokens.length - 1),
   ]
+  var trail = [this._index]
   for (var i=0; i<path.length-1; i++) {
-    position = find_element_in_tokenlist(path[i], i, this._tokens, position[0], position[1])
+    position = find_element_in_tokenlist(path[i], i, this, position, trail)
     if (position == false) throw Error('internal error, please report this')
   }
   // assume that i == path.length-1 here
@@ -293,7 +336,7 @@ Document.prototype.set = function(path, value) {
   } else if (!new_key) {
     // replace old value with a new one (or deleting something)
     var pos_old = position
-    position = find_element_in_tokenlist(path[i], i, this._tokens, position[0], position[1])
+    position = find_element_in_tokenlist(path[i], i, this, position, trail)
 
     if (value === undefined && position !== false) {
       // deleting element (position !== false ensures there's something)
@@ -330,9 +373,7 @@ Document.prototype.set = function(path, value) {
       }
 
     } else {
-      var indent = pos2 !== false
-                 ? detect_indent_style(this._tokens, Array.isArray(data), pos_old[0], position[1] - 1, i)
-                 : {}
+      var indent = detect_indent_style(this._tokens, Array.isArray(data), pos_old[0], position[1] - 1, i)
       var newtokens = value_to_tokenlist(value, path, this._options, false, indent)
     }
 
@@ -344,27 +385,21 @@ Document.prototype.set = function(path, value) {
     var pos2 = find_last_non_ws_token(this._tokens, position[0] + 1, position[1] - 1)
     assert(pos2 !== false)
 
-    var indent = pos2 !== false
-               ? detect_indent_style(this._tokens, Array.isArray(data), position[0] + 1, pos2, i)
-               : {}
+    var indent = detect_indent_style(this._tokens, Array.isArray(data), position[0] + 1, pos2, i)
 
     var newtokens = value_to_tokenlist(value, path, this._options, false, indent)
 
     // adding leading whitespaces according to detected codestyle
-    var prefix = []
-    if (indent.newline && indent.newline.length)
-      prefix = prefix.concat(indent.newline)
-    if (indent.prefix && indent.prefix.length)
-      prefix = prefix.concat(indent.prefix)
+    var prefix = indent.newline.concat(indent.prefix)
 
     // adding '"key":' (as in "key":"value") to object values
     if (!Array.isArray(data)) {
-      prefix = prefix.concat(value_to_tokenlist(path[path.length-1], path_1, this._options, true))
-      if (indent.sep1 && indent.sep1.length)
-        prefix = prefix.concat(indent.sep1)
-      prefix.push({raw: ':', type: 'separator', stack: path_1})
-      if (indent.sep2 && indent.sep2.length)
-        prefix = prefix.concat(indent.sep2)
+      prefix = prefix.concat(
+        value_to_tokenlist(path[path.length-1], path_1, this._options, true),
+        indent.sep1,
+        {raw: ':', type: 'separator', stack: path_1},
+        indent.sep2
+      )
     }
 
     newtokens.unshift.apply(newtokens, prefix)
@@ -381,17 +416,29 @@ Document.prototype.set = function(path, value) {
       newtokens.unshift({raw: ',', type: 'separator', stack: path_1})
     }
 
-    if (indent.suffix && indent.suffix.length)
-      newtokens.push.apply(newtokens, indent.suffix)
-
     assert.equal(this._tokens[position[1]].type, 'separator')
     sloppySet(position, 0, pos2+1)
     sloppySet(position, 1, pos2)
   }
 
-  newtokens.unshift(position[1] - position[0] + 1)
-  newtokens.unshift(position[0])
-  this._tokens.splice.apply(this._tokens, newtokens)
+  // tinyjson5: move what comes after in the index, and keep more tokens than
+  // fit on the call stack out of apply
+  var removed = position[1] - position[0] + 1
+    , moved = newtokens.length - removed
+  if (moved) {
+    for (var i=1; i<trail.length; i++) {
+      trail[i].end += moved
+      for (var n=trail[i].n+1, list=trail[i-1].list; n<list.length; n++) {
+        list[n].begin += moved
+        list[n].end += moved
+      }
+    }
+  }
+  if (newtokens.length > 10000) {
+    this._tokens = this._tokens.slice(0, position[0]).concat(newtokens, this._tokens.slice(position[1] + 1))
+  } else {
+    this._tokens.splice.apply(this._tokens, [position[0], removed].concat(newtokens))
+  }
 
   return this
 }
@@ -426,7 +473,10 @@ Document.prototype.has = function(path) {
 // compare old object and new one, and change differences only
 Document.prototype.update = function(value) {
   var self = this
+  // tinyjson5: this sets each path once, so new keys can stay out of the index
+  self._index = {}
   change([], self._data, value)
+  self._index = null
   return self
 
   function change(path, old_data, new_data) {
@@ -483,13 +533,8 @@ Document.prototype.toString = function() {
   }).join('')
 }
 
-module.exports.Document = Document
-
-module.exports.update = function updateJSON(source, new_value, options) {
+function updateJSON(source, new_value, options) {
   return Document(source, options).update(new_value).toString()
 }
 
-
-const exported_Document = module.exports.Document
-const exported_update = module.exports.update
-export { exported_Document as Document, exported_update as update }
+export { Document, updateJSON as update }

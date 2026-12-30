@@ -4,8 +4,9 @@
 // compares: parse in a random mode with random options (reserved and duplicate
 // keys, null prototypes, legacy, a reviver), as a dump of the value with its
 // prototypes; tokenize; analyze; stringify of the value with random options;
-// update of the input with a changed value; and each error, with its row
-// and column.
+// update of the input with a changed value; update of the input, and of a
+// document made for it, with changes, additions and deletions at every depth;
+// and each error, with its row and column.
 // Usage: node scripts/fuzz-jju.ts [iterations] [seed]
 import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -157,6 +158,57 @@ const show = (value: unknown) =>
     v === undefined ? "<undefined>" : typeof v === "function" ? "<function>" : v,
   );
 
+// A document of nested objects and arrays, with keys that repeat, are equal
+// numbers or are reserved, and white space and comments anywhere.
+const KEYS = [
+  "a",
+  "b",
+  "c",
+  "'d e'",
+  '"1"',
+  "1",
+  "'01'",
+  "0x1",
+  "2",
+  "''",
+  "toString",
+  "__proto__",
+];
+const gap = () => pick(["", "", "", " ", "\n  ", "\r\n\t", " /* c */ ", " // c\n"]);
+const document = (depth: number): string => {
+  const kind = depth > 0 ? next() : 1;
+  if (kind > 0.8) return pick(["1", "-2.5", "'x'", '"y"', "null", "true", "[]", "{}", "[ ]"]);
+  const items = Array.from({ length: Math.floor(next() * 6) }, () => {
+    const key = kind < 0.5 ? `${gap()}${pick(KEYS)}${gap()}:` : "";
+    return `${key}${gap()}${document(depth - 1)}${gap()}`;
+  }).join(",");
+  const comma = items && next() < 0.3 ? "," : "";
+  return kind < 0.5 ? `{${items}${comma}${gap()}}` : `[${items}${comma}${gap()}]`;
+};
+// The value with changes at every depth, the same for a seed.
+const rewrite = (value: any, random: () => number): any => {
+  const fresh = () =>
+    [1, "new", null, [], {}, [1, [2]], { a: { b: 1 }, c: 2 }][Math.floor(random() * 7)];
+  if (random() < 0.15) return fresh();
+  if (value === null || typeof value !== "object") return random() < 0.5 ? fresh() : value;
+  if (Array.isArray(value)) {
+    const items = value.map((v) => rewrite(v, random));
+    if (random() < 0.3) items.length = Math.floor(random() * (items.length + 1));
+    while (random() < 0.3) items.push(fresh());
+    return items;
+  }
+  const entries: [string, unknown][] = [];
+  const added = () => pickKey(random);
+  for (const key of Object.keys(value)) {
+    if (random() < 0.15) entries.push([added(), fresh()]);
+    if (random() < 0.8) entries.push([key, rewrite(value[key], random)]);
+  }
+  while (random() < 0.3) entries.push([added(), fresh()]);
+  return Object.fromEntries(random() < 0.2 ? entries.reverse() : entries);
+};
+const pickKey = (random: () => number) =>
+  ["a", "b", "f", "g h", "1", "01", "3", "", "toString"][Math.floor(random() * 9)]!;
+
 let inputs = 0;
 let calls = 0;
 let differences = 0;
@@ -167,6 +219,13 @@ for (let i = 0; i < seeds.length + iterations; i++) {
   const parseOptions = options();
   const stringifyOptions = writeOptions();
   const changed = next();
+  const made = document(4);
+  const rewriting = Math.floor(next() * 2 ** 31);
+  const rewritten = (input: string) => (api: Api) =>
+    api.update(input, rewrite(api.parse(input, { mode: "json5" }), seeded(rewriting)), {
+      ...parseOptions,
+      ...stringifyOptions,
+    });
   const list: [string, (api: Api) => unknown][] = [
     [`parse ${show(parseOptions)}`, (api) => dump(api.parse(text, { ...parseOptions }))],
     ["parse", (api) => dump(api.parse(text))],
@@ -193,6 +252,8 @@ for (let i = 0; i < seeds.length + iterations; i++) {
         return api.update(text, edited, { mode: "json5", ...stringifyOptions });
       },
     ],
+    [`update throughout ${show(stringifyOptions)}`, rewritten(text)],
+    [`update throughout ${show(stringifyOptions)} of ${JSON.stringify(made)}`, rewritten(made)],
   ];
   for (const [name, check] of list) {
     calls++;
