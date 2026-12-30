@@ -480,6 +480,7 @@ proto.match = function match(text: string) {
   if (this.re.schema_test.test(text)) {
     const r = this.re;
     const defer =
+      typeof text === "string" &&
       this.normalize === normalize &&
       this.testSchemaAt === testSchemaAt &&
       r.schema_search?.exec === EXEC &&

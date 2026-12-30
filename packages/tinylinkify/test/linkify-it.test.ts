@@ -93,6 +93,21 @@ describe("tinylinkify/linkify-it", () => {
     expect(urls[0]).toEqual(urls[1]);
   });
 
+  it("validates before the next search coerces a string-like input", () => {
+    const found = [LinkifyIt, Original].map((make) => {
+      const l = make({ "id:": { validate: /^a/ } }, { fuzzyLink: false, fuzzyEmail: false });
+      let calls = 0;
+      const text = Object.assign(Object("id:a"), {
+        toString() {
+          if (++calls === 3) l.add("id:", { validate: /^z/ });
+          return "id:a";
+        },
+      });
+      return l.match(text)?.[0]?.raw;
+    });
+    expect(found).toEqual(["id:a", "id:a"]);
+  });
+
   it("keeps earlier matches when a validator changes their schema", () => {
     const found = [LinkifyIt, Original].map((make) => {
       const l = make({
