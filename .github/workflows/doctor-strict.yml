@@ -19,9 +19,9 @@ jobs:
           node-version: 24
           package-manager-cache: false
       - name: Check changed library code
-        env:
-          BASE: ${{ github.event.pull_request.base.sha }}
         run: |
+          # The event base can lag the merge commit when main advances.
+          BASE=$(git rev-parse --verify HEAD^1)
           for source in packages/*/src; do
             git diff --quiet "$BASE" HEAD -- "$source" && continue
             npx --yes vite-doctor@0.9.4 "$source" --strict --no-cache --max-warnings 0 --since "$BASE" --format text
