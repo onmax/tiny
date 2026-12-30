@@ -427,7 +427,7 @@ var modules = {
 	                    this.index += 2;
 	                    var comment = this.skipSingleLineComment(2);
 	                    if (this.trackComment) {
-	                        comments = comments.concat(comment);
+	                        comments.push(comment[0]);
 	                    }
 	                    start = true;
 	                }
@@ -435,7 +435,7 @@ var modules = {
 	                    this.index += 2;
 	                    var comment = this.skipMultiLineComment();
 	                    if (this.trackComment) {
-	                        comments = comments.concat(comment);
+	                        comments.push(comment[0]);
 	                    }
 	                }
 	                else {
@@ -449,7 +449,7 @@ var modules = {
 	                    this.index += 3;
 	                    var comment = this.skipSingleLineComment(3);
 	                    if (this.trackComment) {
-	                        comments = comments.concat(comment);
+	                        comments.push(comment[0]);
 	                    }
 	                }
 	                else {
@@ -461,7 +461,7 @@ var modules = {
 	                    this.index += 4; // `<!--`
 	                    var comment = this.skipSingleLineComment(4);
 	                    if (this.trackComment) {
-	                        comments = comments.concat(comment);
+	                        comments.push(comment[0]);
 	                    }
 	                }
 	                else {
@@ -1483,13 +1483,16 @@ var modules = {
 	        this.trackRange = config ? (typeof config.range === 'boolean' && config.range) : false;
 	        this.trackLoc = config ? (typeof config.loc === 'boolean' && config.loc) : false;
 	        this.buffer = [];
+	        this.next = 0;
 	        this.reader = new Reader();
 	    }
 	    Tokenizer.prototype.errors = function () {
 	        return this.errorHandler.errors;
 	    };
 	    Tokenizer.prototype.getNextToken = function () {
-	        if (this.buffer.length === 0) {
+	        if (this.next === this.buffer.length) {
+	            this.buffer = [];
+	            this.next = 0;
 	            var comments = this.scanner.scanComments();
 	            if (this.scanner.trackComment) {
 	                for (var i = 0; i < comments.length; ++i) {
@@ -1544,7 +1547,7 @@ var modules = {
 	                this.buffer.push(entry);
 	            }
 	        }
-	        return this.buffer.shift();
+	        return this.buffer[this.next++];
 	    };
 	    return Tokenizer;
 	}());

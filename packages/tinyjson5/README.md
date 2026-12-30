@@ -33,7 +33,7 @@ tinyjson5 ships drop-in replacements for json5 2 and 1, strip-json-comments 3, 2
 | strip-json-comments 2 | `tinyjson5/strip-json-comments-v2` |   0.6 → 0.5 KiB | 4.2× faster |           — |
 | strip-json-comments 5 | `tinyjson5/strip-json-comments-v5` |   0.6 → 0.6 KiB | 3.6× faster |           — |
 | jsonc-parser 3.3.1    | `tinyjson5/jsonc-parser`           |   6.6 → 5.7 KiB | 1.2× faster |           — |
-| comment-json 4.6.2    | `tinyjson5/comment-json`           | 35.3 → 18.2 KiB | 1.8× faster | 1.3× faster |
+| comment-json 4.6.2    | `tinyjson5/comment-json`           | 35.3 → 18.3 KiB | 1.8× faster | 1.3× faster |
 | jju 1.4.0             | `tinyjson5/jju`                    |   9.6 → 9.5 KiB | 1.1× faster | 1.6× faster |
 
 The root `tinyjson5` API is 3.4 KiB against 7.5 KiB for json5 2.2.3. It parses 6.3× faster than json5 2.2.3 and stringifies 4.3× faster.
@@ -109,7 +109,7 @@ Each subpath exports the functions, options and types of the library it replaces
 | strip-json-comments 2.0.1 | `"tinyjson5/strip-json-comments-v2"` | 0.7 → 0.5 KiB   | 9 of 9                     |
 | strip-json-comments 5.0.3 | `"tinyjson5/strip-json-comments-v5"` | 654 → 646 B     | 13 of 13                   |
 | jsonc-parser 3.3.1        | `"tinyjson5/jsonc-parser"`           | 6.6 → 5.7 KiB   | 83 of 83                   |
-| comment-json 4.6.2        | `"tinyjson5/comment-json"`           | 35.7 → 18.4 KiB | 384 of 384                 |
+| comment-json 4.6.2        | `"tinyjson5/comment-json"`           | 35.7 → 18.5 KiB | 384 of 384                 |
 | jju 1.4.0                 | `"tinyjson5/jju"`                    | 9.8 → 9.7 KiB   | 421 of 423                 |
 
 jju fails the same 2 of its own tests itself under today's Node: they compare it with `eval`. json5 2.2.3's tests include json5's errors tests, and tinyjson5's root runs json5's main-branch tests too: 197 of 198 pass, and the one left needs an identifier character from Unicode 18, which Node 24 doesn't know yet.
@@ -174,10 +174,12 @@ The json5 subpaths are drop-ins, so they keep the last four as json5 2 and 1 hav
 <summary>comment-json: what's different</summary>
 
 - `stringify` reads each object's comments once per call. Code that runs while the value is written and adds or changes comments, such as a getter, a `toJSON`, or the `toString` of a comment's value, isn't seen, where comment-json reads them again. An object with a getter for a comment is read as comment-json reads it, and a proxy sees other traps. Without a replacer only, and only with `Symbol.for` and the prototypes of objects, arrays and `CommentArray` as they were; otherwise comments are read as comment-json reads them.
-- `tokenize` builds esprima's tokens itself for JSON with comments, and hands any other input to esprima's own tokenizer, which comes along unchanged.
+- `tokenize` builds esprima's tokens itself for JSON with comments, and hands any other input to esprima's own tokenizer, which comes along unchanged but for how it collects comments, which took time quadratic in their number.
+- `CommentArray`'s methods don't look for comments on an array without symbols, so they leave no symbols behind in the global registry, and `slice(0, Infinity)`, which never returns in comment-json, does. A proxy sees other traps.
 - Both faster paths, the comment read and the tokenizer, run only while the built-ins they rely on are the engine's own, and otherwise do what comment-json and esprima do. They tell from each built-in's name and source, read from its descriptor without running a getter, and from what it does on a known input. A program that replaces `globalThis`, `Object`, `Function`, `Reflect`, `Object.getOwnPropertyDescriptor`, `Reflect.apply` or `Function.prototype.toString` before tinyjson5 loads can fool that check, which has to read and call them before it can check anything.
 - No CommonJS build and no deep imports. `require("tinyjson5/comment-json")` works on Node 22.12 and later.
 - 1,000,509 inputs (509 seeds and a million edits of them), 8,004,072 calls: `parse` with and without comments and with a reviver, compared with every comment symbol and token; `tokenize`; `stringify` with a space and a replacer picked at random; `assign`, `moveComments` and `removeComments`. All give the same result or throw the same error, with esprima's and comment-json's error fields.
+- 76,527 random arrays, with and without comments, after one to four calls each of `slice`, `splice`, `push`, `pop`, `shift`, `unshift`, `reverse`, `sort` or `concat`: the same arrays, results, comments and `stringify` output.
 
 </details>
 
@@ -205,7 +207,7 @@ Bundled with esbuild, minified ESM, every export kept, then gzip -9 (`pnpm size`
 | `tinyjson5/strip-json-comments-v2` |  0.9 KiB |  0.5 KiB | strip-json-comments 2.0.1 |   1.2 KiB |  0.7 KiB |
 | `tinyjson5/strip-json-comments-v5` |  1.1 KiB |  0.6 KiB | strip-json-comments 5.0.3 |   1.1 KiB |  0.6 KiB |
 | `tinyjson5/jsonc-parser`           | 16.7 KiB |  5.7 KiB | jsonc-parser 3.3.1        |  19.7 KiB |  6.6 KiB |
-| `tinyjson5/comment-json`           | 59.8 KiB | 18.4 KiB | comment-json 4.6.2        | 151.8 KiB | 35.7 KiB |
+| `tinyjson5/comment-json`           | 60.0 KiB | 18.5 KiB | comment-json 4.6.2        | 151.8 KiB | 35.7 KiB |
 | `tinyjson5/jju`                    | 28.0 KiB |  9.7 KiB | jju 1.4.0                 |  28.4 KiB |  9.8 KiB |
 
 jju needs Node's `fs` and `assert`, so it's measured for Node, without them. Each entry is built on its own, so it carries no code of another; the root carries json5 3's additions and the `jsonc` mode, which put it above `tinyjson5/json5`.
