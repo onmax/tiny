@@ -257,7 +257,7 @@ type CachedLockfile =
   | { kind: "pnpm"; lines: string[]; importers: Map<string, number> | null }
   | { kind: "npm"; json: unknown }
   | { kind: "yarn"; versions: Map<string, string> }
-  | { kind: "bun"; text: string };
+  | { kind: "bun"; text: string; versions: Map<string, string | undefined> };
 
 function loadLockfile(
   lockfile: string,
@@ -292,7 +292,7 @@ function loadLockfile(
   } else if (file === "yarn.lock") {
     parsed = { kind: "yarn", versions: indexYarn(text) };
   } else if (file === "bun.lock") {
-    parsed = { kind: "bun", text };
+    parsed = { kind: "bun", text, versions: new Map() };
   } else {
     const json: unknown = JSON.parse(text);
     parsed = { kind: "npm", json };
@@ -315,7 +315,10 @@ function fromLockfile(
     return { version: lookupPnpm(parsed.lines, parsed.importers, importer || ".", name) };
   if (parsed.kind === "yarn")
     return { version: parsed.versions.get(`${name}@${range.replace(/^npm:/, "")}`) };
-  if (parsed.kind === "bun") return { version: fromBun(parsed.text, name) };
+  if (parsed.kind === "bun") {
+    if (!parsed.versions.has(name)) parsed.versions.set(name, fromBun(parsed.text, name));
+    return { version: parsed.versions.get(name) };
+  }
   return lookupNpm(parsed.json, importer, name);
 }
 

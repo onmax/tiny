@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import { scan } from "../src/detect.ts";
 import { apply, plan } from "../src/migrate.ts";
-import { installed, project, read, type Files } from "./fixture.ts";
+import { FOUR, installed, project, read, slope, type Files } from "./fixture.ts";
 
 const RANGES = {
   tinyaml: "^1.2.0",
@@ -83,6 +83,50 @@ const config: {| name: string |} = { name: "app" };`,
       { file: "flow.js", reason: expect.stringContaining("can't parse it:") },
     ]);
     expect(JSON.parse(read(root, "package.json")).dependencies).toEqual({ "js-yaml": "^4.1.0" });
+  });
+
+  it.each([
+    String.raw`\x6as-yaml`,
+    String.raw`js\x2Dyaml`,
+    String.raw`\u006As-yaml`,
+    String.raw`\u{6a}s-yaml`,
+    String.raw`js-yam\u{00006C}`,
+    String.raw`js\-\yaml`,
+    String.raw`\152s\55yam\154`,
+    String.raw`js\055yaml`,
+    "js-\\\nyaml",
+    "js\\\r\n\\\r-\\\u2028\\\u2029yaml",
+    "\\\njs-yaml\\\n",
+  ])("finds js-yaml written as %j", (spelling) => {
+    const root = project({
+      "package.json": { dependencies: { "js-yaml": "^4.1.0" } },
+      "a.cjs": `const { load } = require("${spelling}");\n`,
+    });
+    migrate(root, ["js-yaml"]);
+    expect(read(root, "a.cjs")).toBe(`const { load } = require("tinyaml/js-yaml");\n`);
+  });
+
+  it("doesn't parse a file with escapes that names no library", () => {
+    const root = project({
+      "package.json": { dependencies: { "js-yaml": "^4.1.0" } },
+      "a.js": String.raw`let = = "js\nyaml";`,
+    });
+    const result = migrate(root, ["js-yaml"]);
+    expect(result.skipped).toEqual([]);
+    expect(result.manifests).toHaveLength(1);
+  });
+
+  it("searches each file once, however many packages depend on a library", () => {
+    const growth = slope((packages) => {
+      const files: Files = {};
+      for (let i = 0; i < packages; i++) {
+        files[`packages/p${i}/package.json`] = FOUR;
+        files[`packages/p${i}/a.js`] = `// ${"js-".repeat(1000)}\n`;
+      }
+      const scanned = scan(project(files));
+      return () => plan(scanned, Object.keys(FOUR.dependencies), RANGES);
+    });
+    expect(growth).toBeLessThan(1.5);
   });
 
   it("migrates only the libraries picked", () => {
@@ -579,6 +623,23 @@ const { match } = require("linkify-it");
     });
   });
 
+  it("counts both versions one package.json asks for as a disagreement", () => {
+    const root = project({
+      "packages/a/package.json": {
+        dependencies: { "js-yaml": "^4.1.0" },
+        devDependencies: { "js-yaml": "^5.0.0" },
+      },
+      "tools/a.js": `import "js-yaml";\n`,
+    });
+    const { edits, skipped } = migrate(root, ["js-yaml"]);
+    expect(edits).toEqual([]);
+    expect(skipped).toHaveLength(1);
+    expect(JSON.parse(read(root, "packages/a/package.json"))).toEqual({
+      dependencies: { "js-yaml": "^4.1.0" },
+      devDependencies: { "js-yaml": "^5.0.0" },
+    });
+  });
+
   it("skips an import no package.json above it decides, when they disagree", () => {
     const root = project({
       "package.json": { private: true },
@@ -588,6 +649,8 @@ const { match } = require("linkify-it");
     });
     const result = migrate(root, ["js-yaml"]);
     expect(read(root, "c/index.js")).toBe(`require("js-yaml");\n`);
+    expect(JSON.parse(read(root, "a/package.json")).dependencies).toEqual({ "js-yaml": "^4.1.0" });
+    expect(JSON.parse(read(root, "b/package.json")).dependencies).toEqual({ "js-yaml": "^5.0.0" });
     expect(result.skipped).toEqual([
       expect.objectContaining({ file: "c/index.js", line: 1, specifier: "js-yaml" }),
     ]);

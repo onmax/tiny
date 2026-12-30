@@ -52,29 +52,30 @@ export function plan(project: Project, names: string[], ranges: Record<Tiny, str
   const nameSet = new Set(names);
   // A declaration with no drop-in still decides which imports are its own.
   const declared = project.found.filter((found) => nameSet.has(found.library.name));
-  const declaredByName = new Map<
-    string,
-    { items: { found: Found; dir: string }[]; uniform?: Found }
-  >();
+  const declaredByName = new Map<string, Declared>();
   for (const found of declared) {
     const name = found.library.name;
     let group = declaredByName.get(name);
     if (!group) {
-      group = { items: [] };
+      group = { byDir: new Map(), uniform: found };
       declaredByName.set(name, group);
     }
-    group.items.push({ found, dir: dirname(found.manifest) });
-  }
-  for (const group of declaredByName.values()) {
-    const first = group.items[0]!.found;
-    if (group.items.every((item) => item.found.target === first.target)) group.uniform = first;
+    const dir = dirname(found.manifest);
+    if (!group.byDir.has(dir)) group.byDir.set(dir, found);
+    if (found.target !== group.uniform?.target) group.uniform = undefined;
   }
   const picked = declared.filter((found) => found.target);
-  const pickedNames = new Set(picked.map(({ library }) => library.name));
+  const pickedNames = new Map(
+    [...new Set(picked.map(({ library }) => library.name))].map((name) => [
+      name,
+      escapedName(name),
+    ]),
+  );
   const edits: Edit[] = [];
   const skipped: Skipped[] = [];
   // Each dependency, as its package.json and name, with an import that
   // stays, and with one that moves.
+  const blockedEverywhere = new Set<string>();
   const blocked = new Set<string>();
   const moved = new Set<string>();
 
@@ -82,20 +83,21 @@ export function plan(project: Project, names: string[], ranges: Record<Tiny, str
     const before = readFileSync(join(project.root, file), "utf8");
     // Escapes can spell a library without its name appearing in the source.
     const hasBackslash = before.includes("\\");
-    const mentioned = hasBackslash
-      ? picked
-      : picked.filter(({ library }) => before.includes(library.name));
+    const mentioned = [...pickedNames].filter(
+      ([name, escaped]) => before.includes(name) || (hasBackslash && escaped.test(before)),
+    );
     if (!mentioned.length) continue;
     // An original the file may import without tinyswap reading it stays,
     // everywhere if no one package.json owns its imports.
-    const keep = ({ library, manifest }: Found) => {
-      const owner = ownerOf(declaredByName, library.name, file);
-      blocked.add(`${owner?.manifest ?? manifest}\0${library.name}`);
+    const keep = (name: string) => {
+      const owner = ownerOf(declaredByName, name, file);
+      if (owner) blocked.add(`${owner.manifest}\0${name}`);
+      else blockedEverywhere.add(name);
     };
     const result = findSpecifiers(before, file);
     if ("error" in result) {
       skipped.push({ file, reason: `can't parse it: ${result.error}` });
-      for (const found of mentioned) keep(found);
+      for (const [name] of mentioned) keep(name);
       continue;
     }
     // A component's markup can import too, as in Svelte's `{#await import("yaml")}`.
@@ -105,13 +107,13 @@ export function plan(project: Project, names: string[], ranges: Record<Tiny, str
         const match = libraryOf(value);
         if (match) originals.add(match.library.name);
       }
-      for (const name of pickedNames) {
+      for (const name of pickedNames.keys()) {
         if (!originals.has(name)) continue;
         skipped.push({
           file,
           reason: `it names ${name} outside its <script> blocks, which tinyswap doesn't rewrite`,
         });
-        for (const found of picked) if (found.library.name === name) keep(found);
+        keep(name);
       }
     }
     const decisions = new Map<
@@ -142,7 +144,7 @@ export function plan(project: Project, names: string[], ranges: Record<Tiny, str
           decision.reason ??
           `a mock of ${library} in this file stands in for an import of it that stays`;
         skipped.push({ file, line, specifier: value, reason });
-        if (owner) blocked.add(`${owner.manifest}\0${library}`);
+        keep(library);
         return undefined;
       }
       moved.add(`${owner!.manifest}\0${library}`);
@@ -153,11 +155,11 @@ export function plan(project: Project, names: string[], ranges: Record<Tiny, str
   }
 
   const manifests: ManifestEdit[] = [];
-  for (const manifest of new Set(picked.map((found) => found.manifest))) {
+  for (const [manifest, own] of Map.groupBy(picked, (found) => found.manifest)) {
     // The drop-ins have no command-line tools, so a script that runs an
     // original's keeps it.
     const scripts = readJson(join(project.root, manifest))?.scripts ?? {};
-    for (const { library } of picked.filter((found) => found.manifest === manifest))
+    for (const { library } of own)
       for (const [script, command] of Object.entries(scripts as Record<string, unknown>))
         for (const bin of library.bins ?? [])
           if (typeof command === "string" && runs(command, bin)) {
@@ -170,8 +172,8 @@ export function plan(project: Project, names: string[], ranges: Record<Tiny, str
     const edit = editManifest(
       project.root,
       manifest,
-      picked.filter((found) => found.manifest === manifest),
-      (name) => blocked.has(`${manifest}\0${name}`),
+      own,
+      (name) => blockedEverywhere.has(name) || blocked.has(`${manifest}\0${name}`),
       (name) => moved.has(`${manifest}\0${name}`),
       ranges,
     );
@@ -212,21 +214,35 @@ const runs = (command: string, bin: string) =>
     command,
   );
 
+interface Declared {
+  /** The dependency in each package.json that has it, by the folder it's in. */
+  byDir: Map<string, Found>;
+  /** The first of them, if they all pick the same drop-in. */
+  uniform?: Found;
+}
+
 // The dependency an import resolves to: the one in the nearest package.json
 // above the file, or the only drop-in every package.json picks.
-function ownerOf(
-  byName: Map<string, { items: { found: Found; dir: string }[]; uniform?: Found }>,
-  name: string,
-  file: string,
-): Found | undefined {
+function ownerOf(byName: Map<string, Declared>, name: string, file: string): Found | undefined {
   const group = byName.get(name);
   if (!group) return undefined;
-  let best: Found | undefined;
-  for (const { found, dir } of group.items) {
-    if (dir !== "." && !file.startsWith(`${dir}/`)) continue;
-    if (!best || found.manifest.length > best.manifest.length) best = found;
+  for (let dir = dirname(file); ; dir = dirname(dir)) {
+    const found = group.byDir.get(dir);
+    if (found) return found;
+    if (dir === ".") return group.uniform;
   }
-  return best ?? group.uniform;
+}
+
+// Every way a string literal can spell a library's name: each character as
+// itself, after a useless backslash, or as a hex, Unicode or octal escape,
+// with line continuations between them.
+function escapedName(name: string): RegExp {
+  const chars = Array.from(name, (char) => {
+    const code = char.charCodeAt(0);
+    const hex = code.toString(16).replace(/[a-f]/, (digit) => `[${digit}${digit.toUpperCase()}]`);
+    return `(?:\\\\?${char}|\\\\(?:x${hex}|u00${hex}|u\\{0*${hex}\\}|0?${code.toString(8)}))`;
+  });
+  return new RegExp(chars.join("(?:\\\\(?:\\r\\n|[\\n\\r\\u2028\\u2029]))*"));
 }
 
 // A dependency field outranks the ones after it: a drop-in that replaces a

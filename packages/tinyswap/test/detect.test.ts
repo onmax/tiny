@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import { fromPnpm, fromYarn, gitChanges, packageManager, scan } from "../src/detect.ts";
-import { installed, project, write } from "./fixture.ts";
+import { FOUR, installed, project, slope, write, type Files } from "./fixture.ts";
 
 const found = (root: string) =>
   scan(root).found.map(({ library, manifest, field, version, from, target, reason }) => ({
@@ -186,6 +186,23 @@ importers:
         target: "tinyjson5/strip-json-comments-v5",
       }),
     ]);
+  });
+
+  it("searches bun.lock once for each library, however many packages depend on it", () => {
+    const growth = slope((packages) => {
+      const files: Files = {};
+      let lock = "";
+      for (let i = 0; i < packages; i++) {
+        files[`packages/p${i}/package.json`] = FOUR;
+        lock += `    "a${i}": ["a${i}@1.0.0", "", {}, ""],\n`.repeat(30);
+      }
+      const root = project({
+        ...files,
+        "bun.lock": `{\n  "packages": {\n${lock}    "js-yaml": ["js-yaml@4.1.0", "", {}, ""],\n  },\n}\n`,
+      });
+      return () => scan(root);
+    });
+    expect(growth).toBeLessThan(1.5);
   });
 
   it("lists source files, leaving out node_modules, dist and what git ignores, but not dot directories", () => {
