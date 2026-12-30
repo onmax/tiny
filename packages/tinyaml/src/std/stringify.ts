@@ -48,6 +48,10 @@ const UNPRINTABLE =
 const ESCAPE = /["\\]|[^\x20-\x7E\xA1-\u2027\u202A-\uD7FF\uE000-\uFEFE\uFF00-\uFFFD]/gu;
 const ESCAPED = '\0\x07\b\t\n\v\f\r\x1B"\\\x85\xA0\u2028\u2029';
 const isObject = (value: unknown): value is any => value !== null && typeof value === "object";
+const isPlain = (value: object) => {
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+};
 
 const double = (s: string) =>
   `"${s.replace(ESCAPE, (c) => {
@@ -59,16 +63,22 @@ const double = (s: string) =>
 
 // std visits breadth first and numbers objects in the order it sees them twice.
 function duplicates(root: unknown): unknown[] {
-  const seen = new Set();
-  const twice = new Set();
-  const queue = [root];
-  for (const value of queue)
-    if (isObject(value))
-      if (seen.has(value)) twice.add(value);
-      else {
-        seen.add(value);
-        queue.push(...(Array.isArray(value) ? value : Object.values(value)));
+  if (!isObject(root)) return [];
+  const seen = new Set<unknown>();
+  const twice = new Set<unknown>();
+  const queue: any[] = [root];
+  for (let q = 0; q < queue.length; q++) {
+    const value = queue[q];
+    if (seen.has(value)) twice.add(value);
+    else {
+      seen.add(value);
+      const list = Array.isArray(value) ? value : Object.values(value);
+      for (let i = 0, n = list.length; i < n; i++) {
+        const item = list[i];
+        if (isObject(item)) queue.push(item);
       }
+    }
+  }
   return [...twice];
 }
 
@@ -94,7 +104,9 @@ export function stringify(data: unknown, options: StringifyOptions = {}): string
   // Anchor number by object; std numbers them in the order duplicates() finds.
   const refs = new Map((useAnchors ? duplicates(data) : []).map((ref, i) => [ref, i]));
   const used = new Set();
-  const pad = (level: number) => `\n${" ".repeat(indent * level)}`;
+  const pads: string[] = [];
+  const pad = (level: number) => (pads[level] ??= `\n${" ".repeat(indent * level)}`);
+  let startsLf = false;
 
   const represent = (type: StdType, value: unknown) => {
     const { represent } = type;
@@ -113,15 +125,16 @@ export function stringify(data: unknown, options: StringifyOptions = {}): string
     // Deeper scalars get less width, down to min(lineWidth, 40).
     const width = lineWidth === -1 ? -1 : Math.max(Math.min(lineWidth, 40), lineWidth - indented);
     const single = isKey || (flowLevel > -1 && level >= flowLevel);
-    const flat = single ? s : s.replace(/\n/g, " ");
+    const hasLf = s.includes("\n");
+    const flat = single || !hasLf ? s : s.replace(/\n/g, " ");
     // Printable ASCII needs no escapes; the full check is slower.
     if (/[^\x20-\x7E]/.test(flat) && UNPRINTABLE.test(flat)) return double(s);
     const folded =
       !single &&
       width !== -1 &&
       s.length > width &&
-      s.split("\n").some((line) => line.length > width && line[0] !== " ");
-    if (single || (!s.includes("\n") && !folded))
+      (hasLf ? s.split("\n").some((line) => line.length > width && line[0] !== " ") : s[0] !== " ");
+    if (single || (!hasLf && !folded))
       return /^[ \-?&*!|>'"%@`]|[,[\]{}:#]|[ \t]$/.test(s) ||
         (maybeTyped(s) && implicit.some((type) => type.resolve(s)))
         ? quoteStyle === "'"
@@ -136,43 +149,57 @@ export function stringify(data: unknown, options: StringifyOptions = {}): string
   };
 
   // A collection's items, each as its style writes it.
-  const sequence = (array: unknown[], level: number, block: boolean) => {
-    const items: string[] = [];
-    for (const value of array) {
-      const out = node(value, block ? level + 1 : level, block, block, false);
-      if (out !== null) items.push(block ? (out[0] === "\n" ? "-" : "- ") + out : out);
+  const writeCollection = (
+    value: any,
+    isArray: boolean,
+    level: number,
+    block: boolean,
+    compact: boolean,
+    objKeys?: string[],
+  ) => {
+    const next = block ? level + 1 : level;
+    const sep = block ? pad(level) : isArray && condenseFlow ? "," : ", ";
+    let body = "";
+    if (isArray) {
+      for (let i = 0; i < value.length; i++) {
+        const out = node(value[i], next, block, block, false);
+        if (out === null) continue;
+        body +=
+          (body ? sep : block && !compact ? sep : "") +
+          (block ? (startsLf ? "-" : "- ") + out : out);
+      }
+    } else {
+      const keys = block ? (objKeys ?? Object.keys(value)) : null;
+      if (keys)
+        if (sortKeys === true) keys.sort();
+        else if (typeof sortKeys === "function") keys.sort((a, b) => sortKeys(a, b, level));
+        else if (sortKeys)
+          throw new TypeError(
+            `"sortKeys" must be a boolean or a function: received ${typeof sortKeys}`,
+          );
+      // std reads a flow mapping's values all at once, with Object.entries.
+      const entries = keys ? null : Object.entries(value);
+      const n = keys ? keys.length : entries!.length;
+      for (let i = 0; i < n; i++) {
+        const key = keys ? keys[i]! : entries![i]![0];
+        const k = node(key, next, block, block, block);
+        if (k === null) continue;
+        const kLf = startsLf;
+        const explicit = k.length > 1024;
+        const v = node(keys ? value[key] : entries![i]![1], next, block, explicit, false);
+        if (v === null) continue;
+        body +=
+          (body ? sep : block && !compact ? sep : "") +
+          (block
+            ? `${explicit ? (kLf ? "?" : "? ") : ""}${k}${explicit ? sep : ""}${startsLf ? ":" : ": "}${v}`
+            : condenseFlow
+              ? `"${explicit ? "? " : ""}${k}":${v}`
+              : `${explicit ? "? " : ""}${k}: ${v}`);
+      }
     }
-    return items;
-  };
-
-  const mapping = (object: any, level: number, block: boolean) => {
-    const keys = block ? Object.keys(object) : null;
-    if (keys)
-      if (sortKeys === true) keys.sort();
-      else if (typeof sortKeys === "function") keys.sort((a, b) => sortKeys(a, b, level));
-      else if (sortKeys)
-        throw new TypeError(
-          `"sortKeys" must be a boolean or a function: received ${typeof sortKeys}`,
-        );
-    const items: string[] = [];
-    // std reads a flow mapping's values all at once, with Object.entries.
-    for (const entry of keys ?? Object.entries(object)) {
-      const key = keys ? (entry as string) : entry[0]!;
-      const value = keys ? object[key] : entry[1];
-      const k = node(key, block ? level + 1 : level, block, block, block);
-      if (k === null) continue;
-      const explicit = k.length > 1024;
-      const v = node(value, block ? level + 1 : level, block, explicit, false);
-      if (v === null) continue;
-      items.push(
-        block
-          ? `${explicit ? (k[0] === "\n" ? "?" : "? ") : ""}${k}${explicit ? pad(level) : ""}${v[0] === "\n" ? ":" : ": "}${v}`
-          : condenseFlow
-            ? `"${explicit ? "? " : ""}${k}":${v}`
-            : `${explicit ? "? " : ""}${k}: ${v}`,
-      );
-    }
-    return items;
+    startsLf = block && !!body && !compact;
+    const brackets = isArray ? "[]" : "{}";
+    return !block ? brackets[0] + body + brackets[1] : body || brackets;
   };
 
   const node = (
@@ -184,8 +211,8 @@ export function stringify(data: unknown, options: StringifyOptions = {}): string
   ): string | null => {
     // "?" for an implicit type, whose text then reads back as it.
     let tag: string | null = null;
-    // No built-in type represents a plain string.
-    if (typeof value !== "string")
+    // No built-in type represents a plain string, plain object, or array.
+    if (typeof value !== "string" && !(isObject(value) && (Array.isArray(value) || isPlain(value))))
       for (let i = 0; i < types.length; i++)
         if (types[i]!.predicate?.(value)) {
           value = represent(types[i]!, value);
@@ -195,6 +222,7 @@ export function stringify(data: unknown, options: StringifyOptions = {}): string
     if (block) block = flowLevel < 0 || flowLevel > level;
     if (typeof value === "string" || value instanceof String) {
       value = value.valueOf();
+      startsLf = false;
       return tag === "?" ? value : `${tag ? `!<${tag}> ` : ""}${scalar(value, level, isKey)}`;
     }
     if (!isObject(value)) {
@@ -203,21 +231,21 @@ export function stringify(data: unknown, options: StringifyOptions = {}): string
     }
     const ref = refs.get(value) ?? -1;
     if (ref >= 0) {
-      if (used.has(value)) return `*ref_${ref}`;
+      if (used.has(value)) {
+        startsLf = false;
+        return `*ref_${ref}`;
+      }
       used.add(value);
     }
     if (ref >= 0 || (indent !== 2 && level > 0)) compact = false;
     const isArray = Array.isArray(value);
     if (isArray && !arrayIndent && level > 0) level--;
-    block &&= (isArray ? value : Object.keys(value)).length !== 0;
-    const items = (isArray ? sequence : mapping)(value, level, block);
-    const brackets = isArray ? "[]" : "{}";
-    const out = !block
-      ? brackets[0] + items.join(isArray && condenseFlow ? "," : ", ") + brackets[1]
-      : items.length
-        ? (compact ? "" : pad(level)) + items.join(pad(level))
-        : brackets;
-    return ref < 0 ? out : `&ref_${ref}${block ? "" : " "}${out}`;
+    const objKeys = !isArray && block ? Object.keys(value) : undefined;
+    block &&= (isArray ? value.length : objKeys!.length) !== 0;
+    const out = writeCollection(value, isArray, level, block, compact, objKeys);
+    if (ref < 0) return out;
+    startsLf = false;
+    return `&ref_${ref}${block ? "" : " "}${out}`;
   };
 
   const out = node(data, 0, true, true, false);

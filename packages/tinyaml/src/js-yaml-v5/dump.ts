@@ -315,7 +315,7 @@ function canUsePlain(layout: ScalarLayout, ascii: boolean): boolean {
     if (layout.shiftOfContent === 0 && markerAfterBreak(text)) return false;
   }
   // Plain text must read back as the same tag, and `=` is YAML 1.1's !!value.
-  const resolved = presenterOptions.schema.resolveImplicitScalarTag(text).tag.tagName;
+  const resolved = presenterOptions.schema.resolveImplicitScalarTagName(text);
   if (!node.tagged && resolved !== node.tag) return false;
   return (
     node.tagged || text !== "=" || resolved !== presenterOptions.schema.defaultScalarTag.tagName
@@ -361,6 +361,8 @@ function needsFolding(text: string, room: number): boolean {
   return false;
 }
 
+const INVISIBLES = /[\t\x7F-\xA0\u2028\u2029\uFEFF\uFFFE\uFFFF]/;
+const WHITESPACE_ONLY = /^\s+$/;
 const isPlain = (layout: ScalarLayout) => layout.style === PLAIN;
 
 export const DEFAULT_SCALAR_STYLE_RULES = {
@@ -369,11 +371,10 @@ export const DEFAULT_SCALAR_STYLE_RULES = {
       layout.style = DOUBLE_QUOTED;
   },
   doubleQuoteForInvisibles(layout: ScalarLayout): void {
-    if (isPlain(layout) && /[\t\x7F-\xA0\u2028\u2029\uFEFF\uFFFE\uFFFF]/.test(layout.node.value))
-      layout.style = DOUBLE_QUOTED;
+    if (isPlain(layout) && INVISIBLES.test(layout.node.value)) layout.style = DOUBLE_QUOTED;
   },
   doubleQuoteWhitespaceOnly(layout: ScalarLayout): void {
-    if (isPlain(layout) && /^\s+$/.test(layout.node.value)) layout.style = DOUBLE_QUOTED;
+    if (isPlain(layout) && WHITESPACE_ONLY.test(layout.node.value)) layout.style = DOUBLE_QUOTED;
   },
   applyForceQuotesOption(layout: ScalarLayout): void {
     const { presenterOptions, node } = layout;
@@ -451,6 +452,17 @@ function renderScalar(layout: ScalarLayout): string {
   }
 }
 
+const DEFAULT_RULES = /* @__PURE__ */ Object.values(DEFAULT_SCALAR_STYLE_RULES);
+
+type MutableLayout = { -readonly [K in keyof ScalarLayout]: ScalarLayout[K] };
+const EMPTY_SCALAR: ScalarNode = {
+  kind: "scalar",
+  tag: "",
+  tagged: false,
+  style: PLAIN,
+  value: "",
+};
+
 type State = Required<PresenterOptions> & {
   openEnded: boolean;
   // What writeNode tells its caller about the text it returned: whether it's
@@ -458,6 +470,9 @@ type State = Required<PresenterOptions> & {
   // reads the first character of a long, unflattened string.
   noBody: boolean;
   breaks: boolean;
+  pads: string[];
+  layout: MutableLayout;
+  defaultRules: boolean;
 };
 
 // writeNode's context, as bits.
@@ -468,7 +483,8 @@ const IS_KEY = 4;
 // its indentation under seqNoIndent.
 const IN_SEQ = 8;
 
-const newline = (state: State, level: number) => `\n${" ".repeat(state.indent * level)}`;
+const newline = (state: State, level: number) =>
+  (state.pads[level] ??= `\n${" ".repeat(state.indent * level)}`);
 
 // Whether a node must drop to its own line instead of following `-`, `?` or `:`.
 const cannotBeCompact = (state: State, node: Node, level: number) =>
@@ -585,25 +601,76 @@ function writeNode(
     }
   } else {
     const text = node.value;
-    const layout: ScalarLayout = {
-      node,
-      parent,
-      level,
-      isKey: (flags & IS_KEY) !== 0,
-      flowOnly: (flags & IN_BLOCK) === 0,
-      shiftOfParent: level === 0 ? -1 : state.indent * (level - 1),
-      shiftOfContent: state.indent * Math.max(1, level),
-      shiftOfFirstLine: level === 0 ? 0 : state.indent * level,
-      presenterOptions: state,
-      allowedStylesMask: 1 << DOUBLE_QUOTED,
-      style: node.style,
-    };
+    const isKey = (flags & IS_KEY) !== 0;
+    const flowOnly = (flags & IN_BLOCK) === 0;
+    const layout: MutableLayout = state.defaultRules
+      ? state.layout
+      : {
+          node,
+          parent,
+          level,
+          isKey,
+          flowOnly,
+          shiftOfParent: level === 0 ? -1 : state.indent * (level - 1),
+          shiftOfContent: state.indent * Math.max(1, level),
+          shiftOfFirstLine: level === 0 ? 0 : state.indent * level,
+          presenterOptions: state,
+          allowedStylesMask: 1 << DOUBLE_QUOTED,
+          style: node.style,
+        };
+    if (state.defaultRules) {
+      layout.node = node;
+      layout.parent = parent;
+      layout.level = level;
+      layout.isKey = isKey;
+      layout.flowOnly = flowOnly;
+      layout.shiftOfParent = level === 0 ? -1 : state.indent * (level - 1);
+      layout.shiftOfContent = state.indent * Math.max(1, level);
+      layout.shiftOfFirstLine = level === 0 ? 0 : state.indent * level;
+      layout.style = node.style;
+    }
     const ascii = !NOT_ASCII.test(text);
-    if (canUsePlain(layout, ascii)) layout.allowedStylesMask |= 1 << PLAIN;
-    if (canUseSingle(layout, ascii)) layout.allowedStylesMask |= 1 << SINGLE_QUOTED;
-    if (canUseBlock(layout, ascii))
-      layout.allowedStylesMask |= (1 << LITERAL_BLOCK) | (1 << FOLDED_BLOCK);
-    for (const rule of state.scalarStyleRules) rule(layout);
+    if (state.defaultRules && node.style === PLAIN) {
+      const quote = () =>
+        state.quoteStyle === "single" && canUseSingle(layout, ascii)
+          ? SINGLE_QUOTED
+          : DOUBLE_QUOTED;
+      let style: ScalarStyle = PLAIN;
+      if (
+        (state.quoteFlowKeys && isKey && flowOnly) ||
+        INVISIBLES.test(text) ||
+        WHITESPACE_ONLY.test(text)
+      )
+        style = DOUBLE_QUOTED;
+      else if (state.forceQuotes && !isKey && node.tag === state.schema.defaultScalarTag.tagName)
+        style = text.includes("\n") ? DOUBLE_QUOTED : quote();
+      else {
+        if (!isKey) {
+          const multiline = text.includes("\n");
+          const foldNeeded =
+            !flowOnly &&
+            state.lineWidth !== -1 &&
+            needsFolding(text, available(layout, state.lineWidth));
+          if (multiline || foldNeeded)
+            style = canUseBlock(layout, ascii)
+              ? foldNeeded
+                ? FOLDED_BLOCK
+                : LITERAL_BLOCK
+              : multiline
+                ? DOUBLE_QUOTED
+                : PLAIN;
+        }
+        if (style === PLAIN && !canUsePlain(layout, ascii)) style = quote();
+      }
+      layout.style = style;
+    } else {
+      layout.allowedStylesMask = 1 << DOUBLE_QUOTED;
+      if (canUsePlain(layout, ascii)) layout.allowedStylesMask |= 1 << PLAIN;
+      if (canUseSingle(layout, ascii)) layout.allowedStylesMask |= 1 << SINGLE_QUOTED;
+      if (canUseBlock(layout, ascii))
+        layout.allowedStylesMask |= (1 << LITERAL_BLOCK) | (1 << FOLDED_BLOCK);
+      for (const rule of state.scalarStyleRules) rule(layout);
+    }
     body = renderScalar(layout);
     breaks = startsLine(body);
     const isBlock = layout.style === LITERAL_BLOCK || layout.style === FOLDED_BLOCK;
@@ -633,6 +700,19 @@ function writeNode(
 }
 
 function present(documents: Document[], options: DumpOptions & { schema: Schema }): string {
+  const layout: MutableLayout = {
+    node: EMPTY_SCALAR,
+    parent: null,
+    level: 0,
+    isKey: false,
+    flowOnly: false,
+    shiftOfParent: -1,
+    shiftOfContent: 2,
+    shiftOfFirstLine: 0,
+    presenterOptions: null as never,
+    allowedStylesMask: 1 << DOUBLE_QUOTED,
+    style: PLAIN,
+  };
   const state: State = {
     schema: options.schema,
     indent: 2,
@@ -645,12 +725,16 @@ function present(documents: Document[], options: DumpOptions & { schema: Schema 
     quoteFlowKeys: false,
     quoteStyle: "single",
     forceQuotes: false,
-    scalarStyleRules: Object.values(DEFAULT_SCALAR_STYLE_RULES),
+    scalarStyleRules: DEFAULT_RULES,
     tagBeforeAnchor: false,
     openEnded: false,
     noBody: false,
     breaks: false,
+    pads: [],
+    layout,
+    defaultRules: options.scalarStyleRules === undefined,
   };
+  layout.presenterOptions = state;
   // Options left undefined keep their defaults; the rest only the dumper reads.
   for (const [key, value] of Object.entries(options))
     if (value !== undefined) (state as Record<string, unknown>)[key] = value;

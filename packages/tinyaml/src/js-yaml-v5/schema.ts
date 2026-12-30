@@ -119,6 +119,16 @@ export class Schema {
     return { value: tag.resolve(source, false, tag.tagName), tag };
   }
 
+  /** @internal */
+  resolveImplicitScalarTagName(source: string): string {
+    const candidates = this.byFirstChar.get(source.charAt(0)) ?? this.any;
+    for (let i = 0; i < candidates.length; i++) {
+      const tag = candidates[i]!;
+      if (tag.resolve(source, false, tag.tagName) !== NOT_RESOLVED) return tag.tagName;
+    }
+    return this.defaultScalarTag.tagName;
+  }
+
   /** A new schema with these tags added; each replaces any of the same kind and name. */
   withTags(...tags: Array<TagDefinition | readonly TagDefinition[]>): Schema {
     return new Schema(this.tags.concat(...tags));
