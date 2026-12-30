@@ -11,7 +11,29 @@ import {
   swap_comments
 } from './common.js'
 
+// tinyjson5: whether an array may have comments. One without symbols has
+// none to move, and looking for them would register five symbols per item,
+// which are never freed. One seen with symbols isn't listed again, so many
+// small operations on an array with many comments don't each read them all.
+const commented = new WeakSet()
+const has_comments = array => {
+  if (commented.has(array)) {
+    return true
+  }
+
+  if (!Object.getOwnPropertySymbols(array).length) {
+    return false
+  }
+
+  commented.add(array)
+  return true
+}
+
 const reverse_comments = array => {
+  if (!has_comments(array)) {
+    return
+  }
+
   const {length} = array
   let i = 0
   const max = length / 2
@@ -39,6 +61,10 @@ const move_comments = (
   // `boolean` whether should remove the comments from source
   remove
 ) => {
+  if (!has_comments(source)) {
+    return
+  }
+
   if (offset > 0) {
     let i = count
     //         |   count   | offset |
@@ -68,6 +94,10 @@ const move_comments = (
 }
 
 const remove_comments = (array, key) => {
+  if (!has_comments(array)) {
+    return
+  }
+
   PROP_SYMBOL_PREFIXES.forEach(prefix => {
     const prop = symbol(prefix, key)
     sloppy_delete(array, prop)
@@ -268,6 +298,10 @@ class CommentArray extends Array {
       // Make sure there is no more than one argument
       ...args.slice(0, 1)
     )
+
+    if (!has_comments(this)) {
+      return this
+    }
 
     // For example,
     // if we sort ['b', 'd', 'c', 'a'],

@@ -5,7 +5,8 @@
 // removing comments and with a reviver, as a dump of every value with its
 // prototype, keys and comment symbols (each comment's own keys in order);
 // tokenize; stringify of the result with a random space and replacer, after
-// assign, moveComments and removeComments on a copy; and each error.
+// assign, moveComments and removeComments on a copy; a few random methods
+// called on a random array, with and without comments; and each error.
 // Usage: node scripts/fuzz-comment-json.ts [iterations] [seed]
 import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -118,6 +119,49 @@ function reviver(key: string, value: unknown) {
   return typeof value === "number" ? value * 2 : value;
 }
 
+// An array of up to 40 items, enough for sort to merge runs, with comments
+// around none, some or most of them.
+function arrayText(): string {
+  const share = pick([0, 0, 0.1, 0.5]);
+  const comment = () =>
+    next() < share ? pick([" // c\n", "\n// d\n", " /* e */ ", "\n\n/* f */\n\n"]) : "";
+  const item = () => pick(["1", "2", "30", '"a"', '"b\\n"', "null", "[]", "[3, 4]", '{"a": 5}']);
+  const items = Array.from(
+    { length: pick([0, 1, 2, 3, 5, 8, 40]) },
+    () => comment() + item() + comment(),
+  );
+  return `${comment()}[${items.join(`,${comment()}`)}${comment()}]${comment()}`;
+}
+
+const byText = (a: unknown, b: unknown) => {
+  const [x, y] = [String(JSON.stringify(a)), String(JSON.stringify(b))];
+  return x < y ? -1 : x > y ? 1 : 0;
+};
+const index = () => pick([-9, -2, -1, 0, 1, 2, 3, 9, undefined]);
+// A method of CommentArray and its arguments, made from the array and
+// another one so each library gets its own.
+function operation(): [string, (array: any, other: any) => unknown[]] {
+  const [a, b] = [index(), index()];
+  const count = pick([0, 1, 2]);
+  const items = (array: any) => ["new", array[0]].slice(0, count);
+  return pick<[string, (array: any, other: any) => unknown[]]>([
+    ["slice", () => []],
+    ["slice", () => [a]],
+    ["slice", () => [a, b]],
+    ["splice", () => []],
+    ["splice", () => [a]],
+    ["splice", (array) => [a, b, ...items(array)]],
+    ["push", items],
+    ["pop", () => []],
+    ["shift", () => []],
+    ["unshift", items],
+    ["reverse", () => []],
+    ["sort", () => []],
+    ["sort", () => [byText]],
+    ["concat", (array, other) => [other, ...items(array)]],
+  ]);
+}
+
 function checks(text: string): [string, (api: Api) => unknown][] {
   const space = pick([2, 4, "\t", "  ", 0, undefined, "abcdefghijkl"]);
   const replacer = pick([
@@ -133,6 +177,8 @@ function checks(text: string): [string, (api: Api) => unknown][] {
   const removing = pick([true, false, undefined]);
   const keys = next() < 0.5 ? undefined : [prop];
   const remove = next() < 0.5;
+  const [list, other] = [arrayText(), arrayText()];
+  const operations = Array.from({ length: pick([1, 2, 4]) }, operation);
   return [
     ["parse", (api) => dump(api.parse(text))],
     [`parse remove ${removing}`, (api) => dump(api.parse(text, null, removing))],
@@ -173,6 +219,17 @@ function checks(text: string): [string, (api: Api) => unknown][] {
         if (!value || typeof value !== "object") return "-";
         api.removeComments(value, { where: kind, key: prop } as never);
         return [dump(value), api.stringify(value, null, 2)];
+      },
+    ],
+    [
+      `${operations.map(([name]) => name).join(", ")} of ${list} and ${other}`,
+      (api) => {
+        const array = api.parse(list) as any;
+        const results = operations.map(([name, args]) => {
+          const result = array[name](...args(array, api.parse(other)));
+          return [dump(result), dump(array)];
+        });
+        return [results, api.stringify(array, null, 2)];
       },
     ],
   ];

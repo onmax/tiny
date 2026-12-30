@@ -2,7 +2,7 @@
 // can, and must build exactly esprima's tokens there.
 import { createRequire } from "node:module";
 import { dirname } from "node:path";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import * as ours from "../src/comment-json/index.ts";
 
 const require = createRequire(import.meta.url);
@@ -32,6 +32,99 @@ describe("comment-json", () => {
       if (error) expect(() => ours.tokenize(text)).toThrow((error as Error).message);
       else expect(ours.tokenize(text)).toEqual(tokens(text));
     }
+  });
+
+  it("tokenizes many comments and an escape as esprima does, copying no list per comment", () => {
+    const text = `{"a": "\\n",\n${"// b\n/* c */ ".repeat(50)}\n"d": 1}\n--> e`;
+    const theirs = tokens(text);
+    // Either call per comment makes the time grow with the square of their number.
+    // Timing it instead isn't reliable: collecting garbage hides the slope on Node 22.
+    const concat = vi.spyOn(Array.prototype, "concat");
+    const shift = vi.spyOn(Array.prototype, "shift");
+    let result: unknown;
+    let calls: number;
+    try {
+      result = ours.tokenize(text);
+      calls = concat.mock.calls.length + shift.mock.calls.length;
+    } finally {
+      concat.mockRestore();
+      shift.mockRestore();
+    }
+    expect(result).toEqual(theirs);
+    expect(calls).toBe(0);
+  });
+
+  it("registers no symbols for an array without comments", () => {
+    const plain = () => ours.parse("[3, 1, 2, 5, 4]") as any;
+    const operations: [string, ...unknown[]][] = [
+      ["slice", 1],
+      ["splice", 1, 1],
+      ["splice", 1, 0, 6, 7],
+      ["shift"],
+      ["unshift", 0],
+      ["pop"],
+      ["reverse"],
+      ["sort"],
+      ["concat", plain()],
+    ];
+    const symbolFor = vi.spyOn(Symbol, "for");
+    try {
+      for (const [name, ...args] of operations) plain()[name](...args);
+      expect(symbolFor).not.toHaveBeenCalled();
+    } finally {
+      symbolFor.mockRestore();
+    }
+  });
+
+  it("lists the symbols of an array with comments once, however many operations it gets", () => {
+    const array = ours.parse("[1, // a\n 2, 3, // b\n 4, 5]") as any;
+    const list = vi.spyOn(Object, "getOwnPropertySymbols");
+    try {
+      while (array.length) {
+        array.slice(0, 1);
+        array.pop();
+      }
+      expect(list.mock.calls.filter(([object]) => object === array)).toHaveLength(1);
+    } finally {
+      list.mockRestore();
+    }
+  });
+
+  it("moves comments added to an array after an operation without any", () => {
+    const theirs = require("comment-json");
+    const write = (lib: any) => {
+      const array = lib.parse("[3, 1, 2]");
+      array.reverse();
+      array[Symbol.for("before:0")] = [{ type: "LineComment", value: " two", inline: false }];
+      array[Symbol.for("before-all")] = [{ type: "BlockComment", value: "top", inline: false }];
+      return [array.slice(0, 2), array.concat([4]), array.sort()].map((value) =>
+        lib.stringify(value, null, 2),
+      );
+    };
+    expect(write(ours)).toEqual(write(theirs));
+  });
+
+  it("trims only comments when it stringifies nested values", () => {
+    const theirs = require("comment-json");
+    const nested = `${'[{"a": '.repeat(50)}[1, "b "]${"}]".repeat(50)}`;
+    const trimRight = vi.spyOn(String.prototype, "trimRight");
+    let trimmed: string;
+    try {
+      trimmed = ours.stringify(ours.parse(nested), null, 2);
+      expect(trimRight.mock.contexts.filter((text) => String(text) !== "")).toEqual([]);
+    } finally {
+      trimRight.mockRestore();
+    }
+    expect(trimmed).toBe(theirs.stringify(theirs.parse(nested), null, 2));
+
+    for (const text of [
+      "[[1 /* a */], [2 // b\n], [3, // c\n], [ // d\n], [/* e */], [// f\n 4]]",
+      '{"a": {"b": 1 /* c */}, "d": {"e": 2 // f\n}, "g": {"h": 3\n\n// i\n\n}, "j": {/* k */ "l": []}}',
+    ])
+      for (const space of [1, 2, "\t", "]", "\n", "\n1", "ab "])
+        expect(ours.stringify(ours.parse(text), null, space)).toBe(
+          theirs.stringify(theirs.parse(text), null, space),
+        );
   });
 
   it("keeps comments through parse and stringify", () => {

@@ -336,8 +336,14 @@ const join = (one, two, gap) =>
       )
       : EMPTY
 
-const join_content = (inside, value, gap) => {
+// tinyjson5: `trimmed` is whether `inside` ends with a value and no comment,
+// and so has nothing to trim, which would copy the text at every level.
+const join_content = (inside, value, gap, trimmed) => {
   const comment = process_comments(value, PREFIX_BEFORE, NO_PROP, gap + indent, true)
+
+  if (!comment && inside && trimmed) {
+    return inside + LF + gap
+  }
 
   return join(comment, inside, gap)
 }
@@ -370,6 +376,7 @@ const array_stringify = (value, gap) => {
 
   // From the item to before close
   let inside = EMPTY
+  let after_value = EMPTY
   let after_comma = EMPTY
 
   // Never use Array.prototype.forEach,
@@ -390,19 +397,21 @@ const array_stringify = (value, gap) => {
     // JSON.stringify([undefined])  => [null]
     inside += stringify(i, value, deeper_gap) || STR_NULL
 
-    inside += process_comments(value, AFTER_VALUE, i, deeper_gap)
+    after_value = process_comments(value, AFTER_VALUE, i, deeper_gap)
+    inside += after_value
 
     after_comma = process_comments(value, AFTER, i, deeper_gap)
   }
 
-  inside += join(
+  const after = join(
     after_comma,
     process_comments(value, PREFIX_AFTER, NO_PROP, deeper_gap),
     deeper_gap
   )
+  inside += after
 
   return BRACKET_OPEN
-   + join_content(inside, value, gap)
+   + join_content(inside, value, gap, !after_value && !after)
    + BRACKET_CLOSE
 }
 
@@ -423,6 +432,7 @@ const object_stringify = (value, gap) => {
 
   // From the first element to before close
   let inside = EMPTY
+  let after_value = EMPTY
   let after_comma = EMPTY
   let first = true
 
@@ -460,7 +470,9 @@ const object_stringify = (value, gap) => {
     + process_comments(value, AFTER_COLON, key, deeper_gap)
     + SPACE
     + sv
-    + process_comments(value, AFTER_VALUE, key, deeper_gap)
+
+    after_value = process_comments(value, AFTER_VALUE, key, deeper_gap)
+    inside += after_value
 
     after_comma = process_comments(value, AFTER, key, deeper_gap)
   }
@@ -471,14 +483,15 @@ const object_stringify = (value, gap) => {
   //   inside += COMMA
   // }
 
-  inside += join(
+  const after = join(
     after_comma,
     process_comments(value, PREFIX_AFTER, NO_PROP, deeper_gap),
     deeper_gap
   )
+  inside += after
 
   return CURLY_BRACKET_OPEN
-  + join_content(inside, value, gap)
+  + join_content(inside, value, gap, !after_value && !after)
   + CURLY_BRACKET_CLOSE
 }
 
