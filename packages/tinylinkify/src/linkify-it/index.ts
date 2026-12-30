@@ -3,7 +3,7 @@
 // with the same instance properties, `re` sources, validators and errors. It
 // follows linkify-it's code closely, and the README lists where it differs:
 // the Unicode punctuation class comes from the engine, and `match` skips the
-// fuzzy scans that can't match.
+// fuzzy scans that can't match and the schemas inside a link it already has.
 import reFactory from "./re.ts";
 
 export type Validate = (text: string, pos: number, self: LinkifyIt) => number | boolean;
@@ -71,6 +71,10 @@ const INDEX_OF = String.prototype.indexOf;
 // flag, or given its own methods gets linkify-it's two calls.
 const own = new WeakSet<RegExp>();
 
+const stateless = (re?: RegExp) =>
+  !re ||
+  (!re.global && !re.sticky && re.exec === EXEC && re.test === TEST && re[Symbol.match] === MATCH);
+
 // A validator that compiles its regular expression on first use, from the
 // instance's `re`, since the host parts change with the TLDs.
 const lazy =
@@ -83,13 +87,7 @@ const lazy =
     const tail = text.slice(pos);
     if (!self.re[name]) own.add((self.re[name] = new RegExp(source(self.re), "i")));
     const re = self.re[name];
-    if (
-      own.has(re) &&
-      re.flags === "i" &&
-      re.exec === EXEC &&
-      re.test === TEST &&
-      re[Symbol.match] === MATCH
-    ) {
+    if (own.has(re) && re.flags === "i" && stateless(re)) {
       const m = re.exec(tail);
       return m && (!check || check(text, pos)) ? m[0].length : 0;
     }
@@ -152,6 +150,7 @@ function createNormalizer() {
 // any fuzzy link needs to pass. A `re` that was replaced, or whose fuzzy
 // regular expressions were, gets no shortcuts.
 interface Shortcuts {
+  patterns: RegExp[] | undefined;
   link: RegExp;
   linkSource: string;
   email: RegExp;
@@ -188,6 +187,8 @@ function compile(self: any) {
   re.link_no_ip_fuzzy_global = RegExp(untpl(re.tpl_link_no_ip_fuzzy), "ig");
   re.host_fuzzy_test = RegExp(untpl(re.tpl_host_fuzzy_test), "i");
 
+  // A custom validator can change any earlier schema before we validate it.
+  let patterns: RegExp[] | undefined = [];
   const aliases: string[] = [];
 
   self.__compiled__ = {};
@@ -207,12 +208,20 @@ function compile(self: any) {
     self.__compiled__[name] = compiled;
 
     if (isObject(val)) {
-      if (isRegExp(val.validate)) compiled.validate = createValidator(val.validate);
-      else if (isFunction(val.validate)) compiled.validate = val.validate;
-      else schemaError(name, val);
+      if (isRegExp(val.validate)) {
+        const re = val.validate;
+        patterns?.push(re);
+        compiled.validate = createValidator(re);
+      } else if (isFunction(val.validate)) {
+        if (!Object.values(defaultSchemas).includes(val)) patterns = undefined;
+        compiled.validate = val.validate;
+      } else schemaError(name, val);
 
-      if (isFunction(val.normalize)) compiled.normalize = val.normalize;
-      else if (!val.normalize) compiled.normalize = createNormalizer();
+      if (isFunction(val.normalize)) {
+        // A normalizer may inspect patterns initialized by covered hits.
+        patterns = undefined;
+        compiled.normalize = val.normalize;
+      } else if (!val.normalize) compiled.normalize = createNormalizer();
       else schemaError(name, val);
 
       return;
@@ -229,9 +238,12 @@ function compile(self: any) {
   // Aliases, once their targets are compiled. A missing target is skipped
   // silently, so disabling a schema doesn't break its aliases.
   aliases.forEach((alias) => {
-    if (!self.__compiled__[self.__schemas__[alias]]) return;
-    self.__compiled__[alias].validate = self.__compiled__[self.__schemas__[alias]].validate;
-    self.__compiled__[alias].normalize = self.__compiled__[self.__schemas__[alias]].normalize;
+    const target = self.__compiled__[self.__schemas__[alias]];
+    // Even a covered alias must throw if its target has no validator.
+    if (!target?.validate) patterns = undefined;
+    if (!target) return;
+    self.__compiled__[alias].validate = target.validate;
+    self.__compiled__[alias].normalize = target.normalize;
   });
 
   // The record for links found without a schema.
@@ -259,6 +271,7 @@ function compile(self: any) {
       ? RegExp(`\\.(?:${re.src_tlds})`, "i")
       : undefined;
   shortcuts.set(re, {
+    patterns,
     link: re.link_no_ip_fuzzy_global,
     linkSource: re.link_no_ip_fuzzy_global.source,
     email: re.tpl_email_fuzzy === tpl_email_fuzzy ? re.email_fuzzy_global : /(?:)/,
@@ -299,6 +312,8 @@ interface Candidate {
   schema: string;
   index: number;
   lastIndex: number;
+  /** Where to validate from, on a hit not validated yet. */
+  pos?: number | undefined;
 }
 
 function choose(a: Candidate | undefined, b: Candidate | undefined) {
@@ -431,10 +446,11 @@ proto.pretest = function pretest(text: string) {
   return this.re.pretest.test(text);
 };
 
-proto.testSchemaAt = function testSchemaAt(text: string, schema: string, pos: number) {
+function testSchemaAt(this: any, text: string, schema: string, pos: number) {
   if (!this.__compiled__[schema.toLowerCase()]) return 0;
   return this.__compiled__[schema.toLowerCase()].validate(text, pos, this);
-};
+}
+proto.testSchemaAt = testSchemaAt;
 
 // The characters an email name has: `-;:&=+$,".`, letters, digits and `_`.
 const NAME = /[-;:&=+$,".\w]/;
@@ -462,22 +478,34 @@ proto.match = function match(text: string) {
   if (!text.length) return null;
 
   if (this.re.schema_test.test(text)) {
-    re = this.re.schema_search;
+    const r = this.re;
+    const defer =
+      typeof text === "string" &&
+      this.normalize === normalize &&
+      this.testSchemaAt === testSchemaAt &&
+      r.schema_search?.exec === EXEC &&
+      r.email_fuzzy_global?.exec === EXEC &&
+      r.link_fuzzy_global?.exec === EXEC &&
+      r.link_no_ip_fuzzy_global?.exec === EXEC &&
+      shortcuts.get(r)?.patterns?.every(stateless) &&
+      stateless(r.http) &&
+      stateless(r.no_http) &&
+      stateless(r.mailto);
+    re = r.schema_search;
     re.lastIndex = 0;
     while ((m = re.exec(text)) !== null) {
-      len = this.testSchemaAt(text, m[2], re.lastIndex);
-      if (len) {
+      len = defer ? Infinity : this.testSchemaAt(text, m[2], re.lastIndex);
+      if (len)
         type_schemed.push({
           schema: m[2],
           index: m.index + m[1].length,
           lastIndex: m.index + m[0].length + len,
+          pos: defer ? re.lastIndex : 0,
         });
-      }
     }
   }
 
   const skip = shortcuts.get(this.re);
-
   if (this.__opts__.fuzzyLink && this.__compiled__["http:"]) {
     re = this.__opts__.fuzzyIP ? this.re.link_fuzzy_global : this.re.link_no_ip_fuzzy_global;
     re.lastIndex = 0;
@@ -532,17 +560,28 @@ proto.match = function match(text: string) {
 
     if (!candidate) break;
 
+    if (candidate.pos && candidate.index >= lastIndex) {
+      len = this.testSchemaAt(text, candidate.schema, candidate.pos);
+      if (len) {
+        // Choose again, now that its end is known.
+        candidate.lastIndex = candidate.pos + len;
+        candidate.pos = 0;
+      } else indexes[0]!++;
+      continue;
+    }
+
     if (candidate === candidates[0]) indexes[0]!++;
     else if (candidate === candidates[1]) indexes[1]!++;
     else indexes[2]!++;
 
     if (candidate.index < lastIndex) continue;
 
-    const match = new Match(text, candidate.schema, candidate.index, candidate.lastIndex);
-    this.__compiled__[match.schema].normalize(match, this);
-    result.push(match);
+    result.push(new Match(text, candidate.schema, candidate.index, candidate.lastIndex));
     lastIndex = candidate.lastIndex;
   }
+
+  // Once every validator has run, as a normalizer may change the instance.
+  for (const match of result) this.__compiled__[match.schema].normalize(match, this);
 
   if (result.length) return result;
 
@@ -584,13 +623,14 @@ proto.tlds = function tlds(list: string | string[], keepOld?: boolean) {
   return this;
 };
 
-proto.normalize = function normalize(match: Match) {
+function normalize(match: Match) {
   if (!match.schema) match.url = `http://${match.url}`;
 
   if (match.schema === "mailto:" && !/^mailto:/i.test(match.url)) {
     match.url = `mailto:${match.url}`;
   }
-};
+}
+proto.normalize = normalize;
 
 proto.onCompile = function onCompile() {};
 
