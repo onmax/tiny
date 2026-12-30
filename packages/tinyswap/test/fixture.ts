@@ -57,3 +57,28 @@ export const read = (root: string, file: string) => readFileSync(join(root, file
 export const installed = (name: string, version: string, at = "") => ({
   [`${at}node_modules/${name}/package.json`]: { name, version },
 });
+
+/** A package.json that depends on four originals. */
+export const FOUR = {
+  dependencies: { "js-yaml": "^4.1.0", yaml: "^2.3.0", json5: "^2.2.0", ini: "^5.0.0" },
+};
+
+/**
+ * How the CPU time `run` takes grows from 64 to 1024 packages: about 1 when
+ * each adds the same work, and 2 when it adds work for every other one.
+ */
+export function slope(run: (packages: number) => () => unknown): number {
+  const best = (packages: number) => {
+    const work = run(packages);
+    let fastest = Infinity;
+    for (let round = 0, spent = 0; round < 5 && spent < 1_000_000; round++) {
+      const start = process.cpuUsage();
+      work();
+      const { user, system } = process.cpuUsage(start);
+      fastest = Math.min(fastest, user + system);
+      spent += user + system;
+    }
+    return fastest;
+  };
+  return Math.log(best(1024) / best(64)) / Math.log(16);
+}
