@@ -27,6 +27,11 @@ const ENTRIES: Record<string, Read> = {
 };
 const MULTIPLE = Object.keys(ENTRIES).filter((entry) => entry !== "tinyaml/yaml");
 
+const WARNS: Record<string, Read> = {
+  "tinyaml/js-yaml": (text) => jsYaml.loadAll(text, null, { onWarning() {} }),
+  "tinyaml/std": ENTRIES["tinyaml/std"]!,
+};
+
 const B = "﻿";
 // Each shape, `n` times, the entries that read it to the end, or how each
 // entry that reads it does, where that takes options, and the characters to
@@ -49,7 +54,11 @@ const SHAPES: [string, (n: number) => string, (string[] | Record<string, Read>)?
   ["empty documents", (n) => `${"...\n".repeat(n)}a\n`, MULTIPLE],
   ["%YAML directives", (n) => `%YAML 1.2\n---\na\n...\n`.repeat(n), MULTIPLE],
   ["%TAG directives", (n) => `%TAG !e! tag:x,2000:\n--- !e!a b\n...\n`.repeat(n), MULTIPLE],
-  ["unknown directives, each a warning", (n) => `${"%FOO bar # c\n".repeat(n)}---\na\n`],
+  [
+    "unknown directives, each a warning",
+    (n) => `${"%FOO bar # c\n".repeat(n)}---\na\n`,
+    { ...ENTRIES, ...WARNS },
+  ],
   // A document parsed inside another, while it warns.
   [
     "unknown directives, each a warning that parses a document",
@@ -96,6 +105,20 @@ const SHAPES: [string, (n: number) => string, (string[] | Record<string, Read>)?
   ],
   // js-yaml 5 measures the line's indentation at each tab.
   ["tabs in flow after deep indentation", (n) => `${"  ".repeat(n)}[${"a,\t".repeat(n)}a]`],
+  ["spaces inside a line of a quoted scalar", (n) => `a: "x${" ".repeat(n)}y\n  z"`],
+  [
+    "flow sequences closed at their key's column, each a warning",
+    (n) => `${"a: [\n  b\n]\n---\n".repeat(n)}`,
+    WARNS,
+  ],
+  ["CR line breaks before warnings", (n) => `${"a: [\r  b\r]\r---\r".repeat(n)}`, WARNS],
+  // The others cap how much one merge copies, or copy it as yaml does.
+  [
+    "a `<<` that lists one mapping over and over",
+    (n) =>
+      `- &a {${Array.from({ length: n }, (_, i) => `k${i}: 1, `).join("")}}\n- <<: [${"*a, ".repeat(n)}]\n`,
+    ["tinyaml/std", "tinyaml/yamljs"],
+  ],
   // yamljs takes other white space after a `:` on a key's line.
   ["no-break spaces after `:`", (n) => `a: x${":\u00a0x".repeat(n)}`, undefined, 64_000],
   [

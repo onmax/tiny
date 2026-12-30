@@ -38,8 +38,11 @@ export class YAMLException extends Error {
 }
 
 // The lines around `mark`, numbered, with a caret under its column; the same
-// layout js-yaml prints.
-export function snippet({ buffer, position, line }: Omit<Mark, "name" | "snippet">): string | null {
+// layout js-yaml prints. `buffer` may leave out the first `skipped` lines.
+export function snippet(
+  { buffer, position, line }: Omit<Mark, "name" | "snippet">,
+  skipped = 0,
+): string | null {
   if (!buffer) return null;
   const starts = [0];
   const ends: number[] = [];
@@ -51,7 +54,7 @@ export function snippet({ buffer, position, line }: Omit<Mark, "name" | "snippet
       if (ends.length === found + 3) break;
     } else found++;
   }
-  const width = String(Math.min(line + 2, ends.length)).length;
+  const width = String(Math.min(line + 2, skipped + ends.length)).length;
   const half = ((75 - width) >> 1) - 1;
   let result = "";
   // Three lines before, the mark's line and its caret, two lines after.
