@@ -120,6 +120,20 @@ describe("stringify", () => {
     expect(stringify({ s: "é\u0007" }, { doubleQuotedAsJSON: true })).toBe('s: "é\\u0007"\n');
   });
 
+  it("folds lines that start with white space, and blank ones around them, as yaml does", () => {
+    const long = "word ".repeat(30);
+    for (const text of [
+      `${long}\n \n \n  exit`,
+      `${long}\n\n \n\n\t\n exit\n\nend`,
+      `${long}\n a \n \n\n \nb\n\nc`,
+      `${long}\n a\u2028b\nc\n d\ne`,
+      `\t\n${long}\n\nb`,
+      `  a\n\n${long}\n \nb\n`,
+    ])
+      for (const blockQuote of [true, "folded"] as const)
+        expect(stringify({ text }, { blockQuote })).toBe(yaml.stringify({ text }, { blockQuote }));
+  });
+
   it("enforces simpleKeys", () => {
     expect(() => stringify(new Map([[[1], 2]]), { simpleKeys: true })).toThrow(
       "With simple keys, collection cannot be used as a key value",

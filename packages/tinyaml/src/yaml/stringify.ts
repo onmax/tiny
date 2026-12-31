@@ -113,7 +113,7 @@ const isCollection = (node: Node) => !!(node.seq ?? node.map);
 
 interface Builder {
   keepUndefined: boolean;
-  replacer: Replacer | undefined;
+  replacer: Exclude<Replacer, unknown[]> | Set<unknown> | undefined;
   sort: ((a: Pair, b: Pair) => number) | null;
   prefix: string;
   /** The YAML 1.1 schema writes Dates as timestamps. */
@@ -164,7 +164,7 @@ function createNode(value: any, b: Builder): Node {
       for (const key of value instanceof Map ? value.keys() : Object.keys(value)) {
         const entry = value instanceof Map ? value.get(key) : value[key];
         const item = typeof b.replacer === "function" ? b.replacer.call(value, key, entry) : entry;
-        if (Array.isArray(b.replacer) && !b.replacer.includes(key as string)) continue;
+        if (typeof b.replacer === "object" && !b.replacer.has(key)) continue;
         if (item !== undefined || b.keepUndefined)
           node.map.push({ key: createNode(key, b), value: createNode(item, b) });
       }
@@ -193,7 +193,7 @@ function keyText(node: Node): string {
       : JSON.stringify(plain(node));
 }
 
-function builder(options: StringifyOptions, tags: Tag[], replacer?: Replacer): Builder {
+function builder(options: StringifyOptions, tags: Tag[], replacer?: Builder["replacer"]): Builder {
   const sort = options.sortMapEntries;
   return {
     keepUndefined: options.keepUndefined ?? false,
@@ -449,6 +449,22 @@ function quoted(value: string, ctx: Context): string {
     : doubleQuoted(value, ctx);
 }
 
+// A folded block's lines: one more break wherever there is one, but not around
+// a line that starts with white space. A line or paragraph separator ends such
+// a line too, though the breaks after it still get one more.
+function foldedLines(text: string, indent: string): string {
+  let indented = /^[\t ]/.test(text);
+  return text
+    .replace(/\n+/g, "\n$&")
+    .replace(/\n[\n\t ]*|[\u2028\u2029]/g, (run) => {
+      const closes = indented && run[0] === "\n";
+      indented = /[\t ]$/.test(run);
+      if (indented) return run.replace(/\n(?=[\t ])/g, "");
+      return closes ? run.slice(0, -1) : run.replace(/\n([\t ][\n\t ]*)\n$/, "$1");
+    })
+    .replace(/\n+/g, `$&${indent}`);
+}
+
 const blockEndNewlines = /(^|(?<!\n))\n+(?!\n|$)/g;
 
 // `force` indents a top-level scalar whatever it holds.
@@ -483,11 +499,7 @@ function blockString(value: string, ctx: Context, force?: boolean): string {
   }
   const header = (startWithSpace ? (indent ? "2" : "1") : "") + chomp;
   if (!literal) {
-    const foldedValue = value
-      .replace(/\n+/g, "\n$&")
-      .replace(/(?:^|\n)([\t ].*)(?:([\n\t ]*)\n(?![\n\t ]))?/g, "$1$2")
-      .replace(/\n+/g, `$&${indent}`);
-    const text = `${start}${foldedValue}${end}`;
+    const text = `${start}${foldedLines(value, indent)}${end}`;
     const body = fold(text, indent, FOLD_BLOCK, ctx, blockQuote !== "folded");
     // An empty body is one too, not the overflow.
     if (body || !text) return `>${header}\n${indent}${body}`;
@@ -658,7 +670,7 @@ export function stringify(
   replacer?: Replacer | StringifyOptions | null,
   options?: StringifyOptions | string | number,
 ): string {
-  let fn: Replacer | undefined;
+  let fn: Replacer | Set<unknown> | undefined;
   if (typeof replacer === "function" || Array.isArray(replacer)) fn = replacer;
   else if (options === undefined && replacer) options = replacer;
   if (typeof options === "string") options = options.length;
@@ -675,10 +687,15 @@ export function stringify(
   // still replaces.
   const [tags, compat] = schemaOf(opt, { version: "1.2", ...opt }.version);
   if (Array.isArray(fn)) {
-    const strings = fn
-      .filter((v: unknown) => typeof v === "number" || v instanceof String || v instanceof Number)
-      .map(String);
-    if (strings.length) fn = fn.concat(strings);
+    fn = new Set(
+      fn.concat(
+        fn
+          .filter(
+            (v: unknown) => typeof v === "number" || v instanceof String || v instanceof Number,
+          )
+          .map(String),
+      ),
+    );
   }
   const b = builder(opt, tags, fn);
   let node = new Node({ value: null });
