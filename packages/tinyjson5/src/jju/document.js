@@ -318,31 +318,26 @@ Document.prototype.set = function(path, value) {
   if (!this._tokens.length)
     this._tokens = [ { raw: '', type: 'literal', stack: [], value: undefined } ]
 
-  // tinyjson5: structural edits need the current separators and offsets.
-  if ((new_key || value === undefined) && flush_replacements(this))
-    this._index = {}
-
-  // A repeated key switches to jju's scan, which can span several values.
-  // Restart that scan if materializing earlier replacements moved its bounds.
-  do {
-    var position = [
-      find_first_non_ws_token(this._tokens, 0, this._tokens.length - 1),
-      find_last_non_ws_token(this._tokens, 0, this._tokens.length - 1),
-    ]
-    var trail = [this._index]
-    for (var i=0; i<path.length-1; i++) {
-      position = find_element_in_tokenlist(path[i], i, this, position, trail)
-      if (position == false) throw Error('internal error, please report this')
-    }
-    if (path.length && !new_key) {
-      var pos_old = position
-      position = find_element_in_tokenlist(path[i], i, this, position, trail)
-    }
-  } while (!this._index && flush_replacements(this))
+  var position = [
+    find_first_non_ws_token(this._tokens, 0, this._tokens.length - 1),
+    find_last_non_ws_token(this._tokens, 0, this._tokens.length - 1),
+  ]
+  var trail = [this._index]
+  for (var i=0; i<path.length-1; i++) {
+    position = find_element_in_tokenlist(path[i], i, this, position, trail)
+    if (position == false) throw Error('internal error, please report this')
+  }
+  // assume that i == path.length-1 here
 
   if (path.length === 0) {
     var newtokens = value_to_tokenlist(value, path, this._options)
+    // all good
+
   } else if (!new_key) {
+    // replace old value with a new one (or deleting something)
+    var pos_old = position
+    position = find_element_in_tokenlist(path[i], i, this, position, trail)
+
     if (value === undefined && position !== false) {
       // deleting element (position !== false ensures there's something)
       var newtokens = []
@@ -430,12 +425,6 @@ Document.prototype.set = function(path, value) {
   // fit on the call stack out of apply
   var removed = position[1] - position[0] + 1
     , moved = newtokens.length - removed
-  // Indexed replacements are disjoint. Keep their original ranges until
-  // the next structural edit so later siblings never need to move twice.
-  if (this._index && path.length && !new_key && value !== undefined && position && moved) {
-    this._replacements.set(position[0], { end: position[1], tokens: newtokens })
-    return this
-  }
   if (moved) {
     for (var i=1; i<trail.length; i++) {
       trail[i].end += moved
@@ -481,38 +470,13 @@ Document.prototype.has = function(path) {
   return data !== undefined
 }
 
-// tinyjson5: assemble variable-length replacements in source order.
-function flush_replacements(doc) {
-  var edits = doc._replacements
-  if (!edits || !edits.size) return false
-  var tokens = []
-  for (var i=0; i<doc._tokens.length; i++) {
-    var edit = edits.get(i)
-    if (edit) {
-      for (var j=0; j<edit.tokens.length; j++) tokens.push(edit.tokens[j])
-      i = edit.end
-    } else {
-      tokens.push(doc._tokens[i])
-    }
-  }
-  doc._tokens = tokens
-  edits.clear()
-  return true
-}
-
 // compare old object and new one, and change differences only
 Document.prototype.update = function(value) {
   var self = this
   // tinyjson5: this sets each path once, so new keys can stay out of the index
   self._index = {}
-  self._replacements = new Map()
-  try {
-    change([], self._data, value)
-  } finally {
-    self._index = null
-    flush_replacements(self)
-    self._replacements = null
-  }
+  change([], self._data, value)
+  self._index = null
   return self
 
   function change(path, old_data, new_data) {
