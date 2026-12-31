@@ -19,7 +19,7 @@ const Z = "[ \\xA0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000]";
 const unit = (code: number) =>
   code >= 0xd800 && code < 0xe000
     ? `\\u${code.toString(16)}`
-    : `${"\\]^-[".includes(String.fromCharCode(code)) ? "\\" : ""}${String.fromCharCode(code)}`;
+    : String.fromCharCode(code).replace(/[\\\]^[-]/, "\\$&");
 
 let punctuation: string | undefined;
 
@@ -30,15 +30,13 @@ let punctuation: string | undefined;
  */
 function P(): string {
   if (punctuation) return punctuation;
-  const units = new Uint16Array(0x30000);
-  for (let c = 0; c < 0x10000; c++) {
-    units[c] = c;
-    units[0x10000 + 2 * c] = 0xd800 + (c >> 10);
-    units[0x10001 + 2 * c] = 0xdc00 + (c & 1023);
-  }
   let all = "";
-  for (let i = 0; i < units.length; i += 8192)
-    all += String.fromCharCode.apply(null, units.subarray(i, i + 8192) as unknown as number[]);
+  for (let i = 0; i < 0x20000; i += 4096)
+    // SAFETY: `apply` takes any array-like, and a typed array of code points is one.
+    all += String.fromCodePoint.apply(
+      null,
+      new Uint32Array(4096).map((_, c) => i + c) as unknown as number[],
+    );
   let out = "[";
   let high = 0;
   let from = -1;
@@ -47,13 +45,9 @@ function P(): string {
     if (from >= 0) out += unit(from) + (to > from + 1 ? "-" : "") + (to > from ? unit(to) : "");
     from = -1;
   };
-  for (const m of all.matchAll(/\p{P}/gu)) {
-    let code = m.index;
-    let lead = 0;
-    if (code >= 0x10000) {
-      lead = all.charCodeAt(code);
-      code = all.charCodeAt(code + 1);
-    }
+  for (const [char] of all.matchAll(/\p{P}/gu)) {
+    const lead = char[1] ? char.charCodeAt(0) : 0;
+    const code = char.charCodeAt(char.length - 1);
     if (lead !== high) {
       flush();
       out += `]|${unit((high = lead))}[`;

@@ -103,7 +103,7 @@ Coming from remark-gfm on its own, the root differs in two places: tinylinkify r
 
 | Library               | Change the import to       | Size, gzip      | Its own tests on tinylinkify |
 | --------------------- | -------------------------- | --------------- | ---------------------------- |
-| linkify-it 4.0.1, 5.x | `"tinylinkify/linkify-it"` | 4.11 → 3.90 KiB | 176 of 176 pass              |
+| linkify-it 4.0.1, 5.x | `"tinylinkify/linkify-it"` | 4.11 → 4.11 KiB | 176 of 176 pass              |
 
 ```ts
 // before
@@ -121,12 +121,12 @@ It follows linkify-it 5.0.2. [`scripts/versions.ts`](./scripts/versions.ts) fuzz
 
 - Unicode punctuation. linkify-it reads it from uc.micro 2.1.0, which has Unicode 15.1; tinylinkify reads the engine's `\p{P}`. On Node 24, which has Unicode 17, 14 more code points are punctuation, so a fuzzy link ends at them where linkify-it reads them as letters: U+1B4E, U+1B4F, U+1B7F, U+10D6E, U+10ED0, U+113D4, U+113D5, U+113D7, U+113D8, U+11BE1, U+16D6D to U+16D6F and U+1E5FF. On another engine, the set is that engine's.
 - `re.src_P` holds the same class as uc.micro's `P` for that Unicode version, written with the characters themselves rather than escapes, so the patterns built from it stay well under the 20,480 characters above which V8 stops optimizing a regular expression. linkify-it's fuzzy link pattern is 19,243 characters; tinylinkify's is 11,731. Every other `re` source is linkify-it's, character for character, and they work without the `u` flag as linkify-it's do.
-- Start-up. tinylinkify builds that class the first time you construct a linkifier, once per process. On the machine below, importing, constructing and matching once takes 14.2 ms, against 12.4 ms for linkify-it.
+- Start-up. tinylinkify builds that class the first time you construct a linkifier, once per process. On the machine below, importing, constructing and matching once takes 14.2 ms, against 12.4 ms for linkify-it. After that, constructing one takes about 20 µs against 220 µs, and `.add()` and `.tlds()` cost the same again: a pattern in `re` compiles when something first reads it, and linkify-it compiles all of them each time. With an `onCompile` of your own, or TLDs that are regular expressions rather than plain words, they compile right away, so a wrong one throws where linkify-it throws.
 - Replaced built-ins. The shortcuts below use `RegExp.prototype.exec` and `String.prototype.indexOf` as they were when tinylinkify loaded, so a program that replaces them afterwards sees them called where linkify-it would call the replacement.
 - Packaging. ESM only, with a `"module.exports"` export, so `require("tinylinkify/linkify-it")` returns the constructor on Node 22.12 and later, as `require("linkify-it")` does. linkify-it's other files, such as `linkify-it/lib/re.mjs`, have no equivalent, and tinyswap leaves imports of them alone. The types are the signatures of `@types/linkify-it` 5.0.0, as its ESM types have them: with `import LinkifyIt = require("tinylinkify/linkify-it")` in CommonJS TypeScript, import `Options` and `Match` by name, since `LinkifyIt.Options` and `LinkifyIt.Match` don't resolve.
 - linkify-it 4.0.1 and 5.0.0. Since 5.0.1, linkify-it searches each pattern on from where its last match ended, so in `<a@b.co:c@d.com>` it finds `a@b.co` and no longer `:c@d.com` too, and since 5.0.2 an email name after `mailto:` is at most 64 characters. linkify-it 4 reads punctuation from uc.micro 1.0.6, which has Unicode 11, 56 code points fewer than 2.1.0.
 
-`match` gets there faster without changing what it finds. It skips the fuzzy link search when the text has no `.` followed by a TLD, which every fuzzy link has; starts the fuzzy email search at most 65 characters before the first `@` that follows a character an email name can end in, since a name is at most 64; and runs each built-in schema's pattern once where linkify-it runs it twice. Each shortcut holds only while the pattern is the one tinylinkify built, with the same source, flags and built-in methods, and for text that is a string: a pattern you replace in `re`, recompile, give methods of its own, or change in `onCompile` gets linkify-it's way. A skipped search still resets the pattern's `lastIndex`, as linkify-it's does. `match` also validates a built-in schema, or one of yours with a regular expression, only where no link found so far covers it, so URLs joined by commas take time in line with their length. If you register a validator function or a schema normalizer, or use a global, sticky or customized validation expression, all schemas are validated in order on every hit, since callbacks may inspect or change other schemas.
+`match` gets there faster without changing what it finds. It skips the fuzzy link search when the text has no `.` followed by a TLD, which every fuzzy link has; starts the fuzzy email search at most 65 characters before the first `@` that follows a character an email name can end in, since a name is at most 64; and runs each built-in schema's pattern once where linkify-it runs it twice. Each shortcut holds only while the pattern is the one tinylinkify built, with the same source, flags and built-in methods, and for text that is a string: a pattern you replace in `re`, recompile, give methods of its own, or change in `onCompile` gets linkify-it's way, and so do TLDs that are regular expressions. A skipped search still resets the pattern's `lastIndex`, as linkify-it's does. `match` also validates a built-in schema, or one of yours with a regular expression, only where no link found so far covers it, so URLs joined by commas take time in line with their length. If you register a validator function or a schema normalizer, or use a global, sticky or customized validation expression, all schemas are validated in order on every hit, since callbacks may inspect or change other schemas.
 
 </details>
 
@@ -136,9 +136,9 @@ Each entry as npm ships it in `dist/`, bundled with esbuild, minified ESM, then 
 
 | Entry                    | Minified  | Gzip     |
 | ------------------------ | --------- | -------- |
-| `tinylinkify`            | 3.87 KiB  | 1.91 KiB |
-| `tinylinkify/gfm`        | 5.04 KiB  | 2.37 KiB |
-| `tinylinkify/linkify-it` | 10.32 KiB | 3.90 KiB |
+| `tinylinkify`            | 4.41 KiB  | 2.15 KiB |
+| `tinylinkify/gfm`        | 5.58 KiB  | 2.62 KiB |
+| `tinylinkify/linkify-it` | 10.38 KiB | 4.11 KiB |
 | linkify-it 5.0.2         | 11.25 KiB | 4.11 KiB |
 | linkify-it 6.1.0         | 13.30 KiB | 4.40 KiB |
 
