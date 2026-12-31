@@ -7,6 +7,7 @@ import {
   schemaOf,
   schemas,
   timestamp,
+  written,
   Y,
   type CustomTags,
   type Tag,
@@ -125,8 +126,7 @@ interface Builder {
   /** Each object written so far, unless repeated ones aren't aliased. */
   sources: Map<object, Node> | undefined;
   aliases: number;
-  /** The collection keys `stringifyKey` wrote. */
-  texts?: Set<string>;
+  inKey?: boolean;
 }
 
 function createNode(value: any, b: Builder): Node {
@@ -165,13 +165,22 @@ function createNode(value: any, b: Builder): Node {
       }
     } else {
       node.map = [];
+      // Only this mapping's own collection keys are already formatted.
+      // A later scalar with the same spelling replaces the earlier key.
+      const pairs = b.inKey && written.get(value);
+      const texts = pairs && new Set<string>();
+      if (pairs && texts)
+        for (const [k, , name] of pairs)
+          if (k && typeof k === "object" && !(k instanceof Date || k instanceof Uint8Array))
+            texts.add(name);
+          else texts.delete(name);
       for (const key of value instanceof Map ? value.keys() : Object.keys(value)) {
         const entry = value instanceof Map ? value.get(key) : value[key];
         const item = typeof b.replacer === "function" ? b.replacer.call(value, key, entry) : entry;
         if (typeof b.replacer === "object" && !b.replacer.has(key)) continue;
         if (item !== undefined || b.keepUndefined)
           node.map.push({
-            key: b.texts?.has(key) ? new Node({ text: key }) : createNode(key, b),
+            key: texts && texts.has(key) ? new Node({ text: key }) : createNode(key, b),
             value: createNode(item, b),
           });
       }
@@ -661,18 +670,16 @@ function consumeMoreIndentedLines(text: string, i: number, indent: number): numb
 }
 
 /**
- * A collection key as yaml writes it into a JS object: in flow style. `texts`
- * holds those written before. One inside this key stays a collection, as
+ * A collection key as yaml writes it into a JS object: in flow style. A nested
+ * collection key keeps its formatting, as
  * quoting it again at each level would double its escapes.
  */
-export function stringifyKey(key: unknown, texts: Set<string>): string {
+export function stringifyKey(key: unknown): string {
   if (key instanceof Date || key instanceof Uint8Array) return String(key);
-  const node = createNode(key, { ...builder({}, []), texts });
+  const node = createNode(key, { ...builder({}, []), inKey: true });
   const ctx = context({}, schemas.core!);
   ctx.inFlow = true;
-  const text = isCollection(node) ? collection(node, ctx) : write(node, ctx);
-  texts.add(text);
-  return text;
+  return isCollection(node) ? collection(node, ctx) : write(node, ctx);
 }
 
 /**

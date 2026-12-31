@@ -484,6 +484,7 @@ describe("parse", () => {
     warnings();
     for (const input of [
       "? {[a, b]: c}\n: d\n",
+      '? {[a]: b}\n: first\n? {"[ a ]": b}\n: second\n',
       "? [{[x]: y}]\n: z\n",
       "{{{a: 1}: 1}: 1}",
       "{{{{a: 1}: 1}: 1}: 1}",
