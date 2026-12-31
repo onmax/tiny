@@ -90,6 +90,44 @@ describe.each(pairs)("against %s", (_, ours, theirs) => {
   });
 });
 
+describe("long replacer lists", () => {
+  const names = Array.from({ length: 600 }, (_, i) => `k${599 - i}`);
+
+  it.each([root, json5, json5V1])(
+    "reads listed keys in order even when they appear later",
+    (lib) => {
+      const row = {
+        get k599() {
+          Object.assign(this, { k598: 2 });
+          return 1;
+        },
+      };
+      expect(lib.stringify(row, names)).toBe("{k599:1,k598:2}");
+      const proxy = new Proxy({}, { get: (_, key) => (key === "k598" ? 2 : undefined) });
+      expect(lib.stringify(proxy, names)).toBe("{k598:2}");
+    },
+  );
+
+  it.each(pairs)("write what each kind of object holds, as %s does", (_, ours, theirs) => {
+    class Row {
+      k1 = 1;
+      get k7() {
+        return 7;
+      }
+    }
+    const hidden = Object.defineProperty({ k2: 2 }, "k3", { value: 3 });
+    const bare = Object.assign(Object.create(null), { k9: 1, k10: 2, other: 3 });
+    const value = {
+      k0: hidden,
+      k1: new Row(),
+      k5: [bare, { k149: 1 }],
+      k6: Object.create({ k4: 4 }),
+    };
+    for (const list of [names, [...names, "__proto__"], [...names, "toString", 5]])
+      expect(ours.stringify(value, list, 2)).toBe(theirs.stringify(value, list, 2));
+  });
+});
+
 describe("json5-v1 replacer lists", () => {
   it("iterates them as Babel's for...of does, looking up next on every step", () => {
     const make = () => {

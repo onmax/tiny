@@ -52,9 +52,9 @@ const entries: [string, string, string, string, ("node" | "neutral")?][] = [
 // less than a mode's dead branches weigh, so losing the folding fails. Raise
 // one on purpose, and say why in the commit.
 const BUDGET: Record<string, number> = {
-  tinyjson5: 3570,
-  "tinyjson5/json5": 3340,
-  "tinyjson5/json5-v1": 3390,
+  tinyjson5: 3860,
+  "tinyjson5/json5": 3620,
+  "tinyjson5/json5-v1": 3750,
   "tinyjson5/strip-json-comments": 570,
   "tinyjson5/strip-json-comments-v2": 560,
   "tinyjson5/strip-json-comments-v5": 680,
