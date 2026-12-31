@@ -359,11 +359,17 @@ Document.prototype.set = function(path, value) {
       }
 
       // removing comma in arrays and objects
-      var pos2 = find_last_non_ws_token(pos_old[0], position[0].prev)
+      // tinyjson5: deleting the first key leaves its whitespace and comments, so
+      // keep where they end instead of walking them again for the next key
+      var last = position[0].prev, gap = this._gap
+      var pos2 = last
+      while (is_whitespace(pos2.type)) pos2 = pos2 === gap?.last ? gap.open : pos2.prev
       assert.equal(pos2.type, 'separator')
       if (pos2.raw === ',') {
         sloppySet(position, 0, pos2)
       } else {
+        // only update deletes a container's keys in a row, after adding any
+        if (this._index) this._gap = { last: last, open: pos2 }
         // beginning of the array/object, so we should remove trailing comma instead
         pos2 = find_first_non_ws_token(position[1].next, pos_old[1])
         assert.equal(pos2.type, 'separator')
@@ -460,7 +466,7 @@ Document.prototype.update = function(value) {
   try {
     change([], self._data, value)
   } finally {
-    self._index = null
+    self._index = self._gap = null
   }
   return self
 
