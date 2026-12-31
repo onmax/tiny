@@ -3,7 +3,7 @@
 // comments, keys, warnings and white space, which the parser or an entry once
 // handled with a copy or a search from the start, of the input or the line,
 // for each one. Each shape runs against every entry that reads it to the end;
-// yaml's `parse` stops at a second document.
+// yaml's `parse` stops at a second document. Writing is held to the same.
 import { describe, expect, it } from "vite-plus/test";
 import { parseAll } from "../src/index.ts";
 import * as jsYaml from "../src/js-yaml/index.ts";
@@ -153,5 +153,28 @@ describe.each(SHAPES)("reading %s", (_, text, entries = Object.keys(ENTRIES), ch
       }
     };
     expect(slope(text, settle, chars)).toBeLessThan(LINEAR);
+  });
+});
+
+const WRITES: [string, (n: number) => string, Read, chars?: number][] = [
+  [
+    "blank lines padded with spaces after a long line",
+    (n) => `${"word ".repeat(30)}${"\n ".repeat(n)}b`,
+    (text) => yaml.stringify({ text }),
+    1000,
+  ],
+  [
+    "keys left off a list of those to keep",
+    (n) => Array.from({ length: n }, (_, i) => `k${1e6 + i}`).join(" "),
+    (text) => {
+      const keys = text.split(" ");
+      return yaml.stringify(Object.fromEntries(keys.map((key) => [`x${key}`, 1])), keys);
+    },
+  ],
+];
+
+describe("writing with tinyaml/yaml", () => {
+  it.each(WRITES)("takes linear time for %s", (_, text, write, chars) => {
+    expect(slope(text, write, chars)).toBeLessThan(LINEAR);
   });
 });

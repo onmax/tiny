@@ -452,6 +452,13 @@ describe("stringify", () => {
     expect(stringify({ "--- a": 1, "... b": 2 })).toBe("'--- a': 1\n'... b': 2\n");
   });
 
+  it("writes a plain string of any length", () => {
+    const text = `${"lorem ipsum ".repeat(300_000)}z`;
+    // Compared here, as a failure would print both.
+    expect(stringify(text) === `${text}\n`).toBe(true);
+    expect(stringify(`${text}: a`) === `'${text}: a'\n`).toBe(true);
+  });
+
   it("quotes what js-yaml or YAML 1.1 would read as a number or a date, real or not", () => {
     // Dates that don't exist, and numbers yaml's YAML 1.1 schema reads as NaN.
     for (const text of [

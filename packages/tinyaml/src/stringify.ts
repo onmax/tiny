@@ -14,8 +14,11 @@ export interface StringifyOptions {
 }
 
 const NS = "[^\\x00-\\x20\\uD800-\\uDFFF]";
-const PLAIN = new RegExp(
-  `^(?:(?![-?:,[\\]{}#&*!|>'"%@\`])${NS}|[?:-](?=${NS}))#*(?:[ \\t]*(?:(?![:#])${NS}|:(?=${NS}))#*)*$`,
+const PLAIN_START = new RegExp(`^(?:(?![-?:,[\\]{}#&*!|>'"%@\`])${NS}|[?:-](?=${NS}))`, "u");
+// What a plain string can't hold after its start. One pattern for the whole
+// string would overflow the regular expression stack on a long one.
+const NOT_PLAIN = new RegExp(
+  `[\\x00-\\x08\\x0A-\\x1F\\uD800-\\uDFFF]|[ \\t](?:#|$)|:(?!${NS})`,
   "u",
 );
 const CTRL_SINGLE = /[\x00-\x1F\uD800-\uDFFF]/u;
@@ -213,7 +216,8 @@ function writeString(text: string, level: number, isKey: boolean, flow: boolean)
   if (
     text !== "" &&
     text !== "=" &&
-    PLAIN.test(text) &&
+    PLAIN_START.test(text) &&
+    !NOT_PLAIN.test(text) &&
     // A top-level string, or a key that may start a line, can't look like `---`.
     !((level === 0 || isKey) && FORBIDDEN_START.test(text)) &&
     !isAmbiguous(text)
