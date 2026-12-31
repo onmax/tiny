@@ -125,6 +125,46 @@ describe("tinylinkify/linkify-it", () => {
     expect(found[0]).toEqual(found[1]);
   });
 
+  it("shows every pattern in `re` as linkify-it does, compiled or not", () => {
+    const [ours, theirs] = [LinkifyIt, Original].map((make) => make().re);
+    expect(Object.keys(ours!)).toEqual(Object.keys(theirs!));
+    for (const [name, value] of Object.entries(theirs!)) {
+      if (!(value instanceof RegExp)) continue;
+      expect(ours![name]).toBeInstanceOf(RegExp);
+      expect(ours![name]!.flags).toBe(value.flags);
+      expect(ours![name]).toBe(ours![name]);
+    }
+  });
+
+  it("uses a pattern replaced before anything read it", () => {
+    const found = [LinkifyIt, Original].map((make) => {
+      const l = make();
+      l.re.link_no_ip_fuzzy_global = /(^|\s)(a\.\w+)/gi;
+      l.re.pretest = /never/;
+      return [l.pretest("a.com"), l.match("b.com a.zzz")?.map((m) => m.raw)];
+    });
+    expect(found[0]).toEqual([false, ["a.zzz"]]);
+    expect(found[0]).toEqual(found[1]);
+  });
+
+  it("keeps the patterns of a frozen `re` readable", () => {
+    const l = LinkifyIt();
+    Object.freeze(l.re);
+    expect(l.match("a.com me@x.org")?.map((m) => m.raw)).toEqual(["a.com", "me@x.org"]);
+  });
+
+  it("throws on an invalid TLD or template when it compiles, not when it matches", () => {
+    for (const make of [LinkifyIt, Original]) {
+      expect(() => make().tlds("(")).toThrow(SyntaxError);
+      const l = make();
+      l.onCompile = function (this: { re: Record<string, string> }) {
+        this.re.tpl_link_fuzzy = "(";
+      } as unknown as typeof l.onCompile;
+      expect(() => l.add("x:", "http:")).toThrow(SyntaxError);
+      expect(make().tlds("co[mn]").match("a.con")?.[0]?.raw).toBe("a.con");
+    }
+  });
+
   it("searches the schemas installed by a custom schema test", () => {
     const l = LinkifyIt();
     l.re.schema_test!.test = () => {

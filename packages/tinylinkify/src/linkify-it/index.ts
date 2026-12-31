@@ -35,26 +35,13 @@ const isObject = (obj: unknown) => kind(obj) === "[object Object]";
 const isRegExp = (obj: unknown) => kind(obj) === "[object RegExp]";
 const isFunction = (obj: unknown) => kind(obj) === "[object Function]";
 
-function assign(obj: any, ...sources: any[]) {
-  sources.forEach((source) => {
-    if (!source) return;
-    Object.keys(source).forEach((key) => {
-      obj[key] = source[key];
-    });
-  });
-  return obj;
-}
-
 const escapeRE = (str: string) => str.replace(/[.?*+^$[\]\\(){}|-]/g, "\\$&");
 
 const defaultOptions = { fuzzyLink: true, fuzzyEmail: true, fuzzyIP: false };
 
 const isOptionsObj = (obj: any) =>
-  Object.keys(obj || {}).reduce(
-    // oxlint-disable-next-line no-prototype-builtins
-    (acc: boolean, k) => acc || defaultOptions.hasOwnProperty(k),
-    false,
-  );
+  // oxlint-disable-next-line no-prototype-builtins
+  Object.keys(obj || {}).some((key) => defaultOptions.hasOwnProperty(key));
 
 // The built-ins the shortcuts below rely on, as they were when this loaded,
 // so a shortcut runs no code of yours and stops when a pattern's methods change.
@@ -150,25 +137,51 @@ function createNormalizer() {
 // any fuzzy link needs to pass. A `re` that was replaced, or whose fuzzy
 // regular expressions were, gets no shortcuts.
 interface Shortcuts {
-  patterns: RegExp[] | undefined;
-  link: RegExp;
-  linkSource: string;
-  email: RegExp;
-  emailSource: string;
+  patterns?: RegExp[] | undefined;
+  /** What every fuzzy link has: a dot and then one of the TLDs. */
+  tlds?: string;
   tld?: RegExp;
+  /** The source of each pattern compiled so far, by its name in `re`. */
+  [name: string]: unknown;
 }
 
-// Whether a pattern is still the one compile made: the same object, source
+// Whether a pattern still matches as the one compile made: the same source
 // and flags, with the built-in `exec`, so `compile()` or an `exec` of its own
 // turns the shortcut off.
-const unchanged = (re: RegExp, made: RegExp, source: string) =>
-  re === made && re.source === source && re.flags === "gi" && re.exec === EXEC;
+const unchanged = (re: RegExp, source: unknown) =>
+  re.source === source && re.flags === "gi" && re.exec === EXEC;
 const shortcuts = new WeakMap<object, Shortcuts>();
 
 function compile(self: any) {
   const re = (self.re = reFactory(self.__opts__));
   const tlds = self.__tlds__.slice();
-  const { tpl_link_no_ip_fuzzy, tpl_email_fuzzy } = re;
+  const skip: Shortcuts = {};
+  shortcuts.set(re, skip);
+  // Compiling the patterns is most of what a linkifier costs to construct, and
+  // few use every one, so each compiles when first read. With an `onCompile`,
+  // which can change them, or TLDs that aren't plain words, they compile now,
+  // to throw where linkify-it does, and `match` takes no shortcuts.
+  const plain = self.onCompile === onCompile && !/[^\w|\x80-\uffff-]/.test(tlds.join("|"));
+  const make = (name: string, flags: string, source: () => string) => {
+    if (!plain) {
+      re[name] = RegExp(source(), flags);
+      return;
+    }
+    const set = (value: unknown) =>
+      Reflect.defineProperty(re, name, {
+        value,
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      });
+    const get = () => {
+      const made = RegExp(source(), flags);
+      skip[name] = made.source;
+      set(made);
+      return made;
+    };
+    Reflect.defineProperty(re, name, { get, set, enumerable: true, configurable: true });
+  };
 
   self.onCompile();
 
@@ -177,15 +190,17 @@ function compile(self: any) {
 
   re.src_tlds = tlds.join("|");
 
-  const untpl = (tpl: string) => tpl.replace("%TLDS%", re.src_tlds);
-
-  re.email_fuzzy = RegExp(untpl(re.tpl_email_fuzzy), "i");
-  re.email_fuzzy_global = RegExp(untpl(re.tpl_email_fuzzy), "ig");
-  re.link_fuzzy = RegExp(untpl(re.tpl_link_fuzzy), "i");
-  re.link_fuzzy_global = RegExp(untpl(re.tpl_link_fuzzy), "ig");
-  re.link_no_ip_fuzzy = RegExp(untpl(re.tpl_link_no_ip_fuzzy), "i");
-  re.link_no_ip_fuzzy_global = RegExp(untpl(re.tpl_link_no_ip_fuzzy), "ig");
-  re.host_fuzzy_test = RegExp(untpl(re.tpl_host_fuzzy_test), "i");
+  const { src_tlds, src_ZPCc } = re;
+  const source =
+    (name: string, tpl = re[`tpl_${name}`]) =>
+    () =>
+      tpl.replace("%TLDS%", src_tlds);
+  for (const name of ["email_fuzzy", "link_fuzzy", "link_no_ip_fuzzy"]) {
+    make(name, "i", source(name));
+    make(`${name}_global`, "ig", source(name));
+  }
+  const host = source("host_fuzzy_test");
+  make("host_fuzzy_test", "i", host);
 
   // A custom validator can change any earlier schema before we validate it.
   let patterns: RegExp[] | undefined = [];
@@ -253,31 +268,14 @@ function compile(self: any) {
     .filter((name) => name.length > 0 && self.__compiled__[name])
     .map(escapeRE)
     .join("|");
-  self.re.schema_test = RegExp(`(^|(?!_)(?:[><｜]|${re.src_ZPCc}))(${slist})`, "i");
-  self.re.schema_search = RegExp(`(^|(?!_)(?:[><｜]|${re.src_ZPCc}))(${slist})`, "ig");
-  self.re.schema_at_start = RegExp(`^${self.re.schema_search.source}`, "i");
+  const schema = () => `(^|(?!_)(?:[><｜]|${src_ZPCc}))(${slist})`;
+  make("schema_test", "i", schema);
+  make("schema_search", "ig", schema);
+  make("schema_at_start", "i", () => `^${schema()}`);
+  make("pretest", "i", () => `(${schema()})|(${host()})|@`);
 
-  self.re.pretest = RegExp(
-    `(${self.re.schema_test.source})|(${self.re.host_fuzzy_test.source})|@`,
-    "i",
-  );
-
-  // A fuzzy link has a dot and then one of the TLDs, so text without one has
-  // none. That holds while the template is the default, and while the TLDs
-  // are plain enough to mean the same in a pattern of their own: no `$`,
-  // which `String#replace` expands, and no back references.
-  const tld =
-    re.tpl_link_no_ip_fuzzy === tpl_link_no_ip_fuzzy && !/\$|\\[1-9k]/.test(re.src_tlds)
-      ? RegExp(`\\.(?:${re.src_tlds})`, "i")
-      : undefined;
-  shortcuts.set(re, {
-    patterns,
-    link: re.link_no_ip_fuzzy_global,
-    linkSource: re.link_no_ip_fuzzy_global.source,
-    email: re.tpl_email_fuzzy === tpl_email_fuzzy ? re.email_fuzzy_global : /(?:)/,
-    emailSource: re.email_fuzzy_global.source,
-    tld,
-  });
+  skip.patterns = patterns;
+  if (plain) skip.tlds = `\\.(?:${src_tlds})`;
 }
 
 /** A link `match` found. */
@@ -386,8 +384,8 @@ const LinkifyIt = function LinkifyIt(this: any, schemas?: any, options?: any) {
     }
   }
 
-  this.__opts__ = assign({}, defaultOptions, options);
-  this.__schemas__ = assign({}, defaultSchemas, schemas);
+  this.__opts__ = Object.assign({}, defaultOptions, options);
+  this.__schemas__ = Object.assign({}, defaultSchemas, schemas);
   this.__compiled__ = {};
   this.__tlds__ = tlds_default;
   this.__tlds_replaced__ = false;
@@ -405,7 +403,7 @@ proto.add = function add(schema: string, definition: unknown) {
 };
 
 proto.set = function set(options: Options) {
-  this.__opts__ = assign(this.__opts__, options);
+  this.__opts__ = Object.assign(this.__opts__, options);
   return this;
 };
 
@@ -485,8 +483,7 @@ proto.match = function match(text: string) {
       this.testSchemaAt === testSchemaAt &&
       r.schema_search?.exec === EXEC &&
       r.email_fuzzy_global?.exec === EXEC &&
-      r.link_fuzzy_global?.exec === EXEC &&
-      r.link_no_ip_fuzzy_global?.exec === EXEC &&
+      r[this.__opts__.fuzzyIP ? "link_fuzzy_global" : "link_no_ip_fuzzy_global"]?.exec === EXEC &&
       shortcuts.get(r)?.patterns?.every(stateless) &&
       stateless(r.http) &&
       stateless(r.no_http) &&
@@ -511,10 +508,10 @@ proto.match = function match(text: string) {
     re.lastIndex = 0;
     if (
       !(
-        skip?.tld &&
         typeof text === "string" &&
-        unchanged(re, skip.link, skip.linkSource) &&
-        EXEC.call(skip.tld, text) === null
+        unchanged(re, skip?.link_no_ip_fuzzy_global) &&
+        skip?.tlds &&
+        EXEC.call((skip.tld ??= RegExp(skip.tlds, "i")), text) === null
       )
     ) {
       while ((m = re.exec(text)) !== null) {
@@ -531,7 +528,7 @@ proto.match = function match(text: string) {
     re = this.re.email_fuzzy_global;
     re.lastIndex = 0;
     const from =
-      skip && typeof text === "string" && unchanged(re, skip.email, skip.emailSource)
+      skip && typeof text === "string" && unchanged(re, skip.email_fuzzy_global)
         ? emailStart(text)
         : 0;
     if (from >= 0) {
@@ -632,7 +629,8 @@ function normalize(match: Match) {
 }
 proto.normalize = normalize;
 
-proto.onCompile = function onCompile() {};
+function onCompile() {}
+proto.onCompile = onCompile;
 
 export default LinkifyIt;
 // What `require("tinylinkify/linkify-it")` returns, as `require("linkify-it")`
