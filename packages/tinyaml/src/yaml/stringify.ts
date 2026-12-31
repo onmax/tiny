@@ -165,22 +165,27 @@ function createNode(value: any, b: Builder): Node {
       }
     } else {
       node.map = [];
-      // Only this mapping's own collection keys are already formatted.
-      // A later scalar with the same spelling replaces the earlier key.
+      // The JS object may have collapsed a collection key and a scalar
+      // with the same spelling. Keep both pairs in their original order.
       const pairs = b.inKey && written.get(value);
-      const texts = pairs && new Set<string>();
-      if (pairs && texts)
-        for (const [k, , name] of pairs)
-          if (k && typeof k === "object" && !(k instanceof Date || k instanceof Uint8Array))
-            texts.add(name);
-          else texts.delete(name);
+      if (pairs && pairs.some(([k]) => k === Object(k))) {
+        for (const [k, item, name] of pairs)
+          node.map.push({
+            key:
+              k === Object(k) && !(k instanceof Date || k instanceof Uint8Array)
+                ? new Node({ text: name })
+                : createNode(name, b),
+            value: createNode(item, b),
+          });
+        return node;
+      }
       for (const key of value instanceof Map ? value.keys() : Object.keys(value)) {
         const entry = value instanceof Map ? value.get(key) : value[key];
         const item = typeof b.replacer === "function" ? b.replacer.call(value, key, entry) : entry;
         if (typeof b.replacer === "object" && !b.replacer.has(key)) continue;
         if (item !== undefined || b.keepUndefined)
           node.map.push({
-            key: texts && texts.has(key) ? new Node({ text: key }) : createNode(key, b),
+            key: createNode(key, b),
             value: createNode(item, b),
           });
       }
