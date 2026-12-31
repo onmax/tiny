@@ -162,10 +162,10 @@ export function format(
   return editOperations;
 }
 
+// jsonc-parser joins the copies in a loop, which any tabSize gets through:
+// one that isn't whole, or "length", whose entry in the table is a number.
 function repeat(s: string, count: number): string {
-  let result = "";
-  for (let i = 0; i < count; i++) result += s;
-  return result;
+  return count > 0 ? `${s}`.repeat(Math.ceil(count)) : "";
 }
 
 function computeIndentLevel(content: string, options: FormattingOptions): number {

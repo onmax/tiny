@@ -1,6 +1,6 @@
 // jsonc-parser's quirks, which tinyjson5/jsonc-parser keeps, and its enums.
 import { createRequire } from "node:module";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import * as ours from "../src/jsonc-parser/index.ts";
 
 const theirs = createRequire(import.meta.url)("jsonc-parser") as typeof import("jsonc-parser");
@@ -86,6 +86,32 @@ describe("jsonc-parser", () => {
       expect(ours.format("[1]", undefined, { tabSize, insertSpaces: true })).toEqual(
         theirs.format("[1]", undefined, { tabSize, insertSpaces: true }),
       );
+  });
+
+  it("indents past its table as jsonc-parser does, and below level zero", () => {
+    const deep = "[".repeat(300) + "1,\n\n2" + "]".repeat(300);
+    const cases = [deep, "[\n\n[1]]]\n\n]]\n\n", " \t  [\n\n1,\n\n2]"];
+    for (const text of cases)
+      for (const tabSize of [2, 25, 2.5, -1, "length"] as never[])
+        for (const insertSpaces of [true, false])
+          for (const keepLines of [true, false])
+            for (const range of [undefined, { offset: 2, length: text.length - 2 }]) {
+              const options = { tabSize, insertSpaces, keepLines };
+              expect(ours.format(text, range, options)).toEqual(
+                theirs.format(text, range, options),
+              );
+            }
+  });
+
+  it("builds a deep line's indent in one call, not a step for each level", () => {
+    const text = "[".repeat(300) + "1,2,3" + "]".repeat(300);
+    const repeat = vi.spyOn(String.prototype, "repeat");
+    try {
+      ours.format(text, undefined, { tabSize: 2, insertSpaces: true });
+      expect(repeat.mock.calls.filter(([count]) => count === 300)).toHaveLength(3);
+    } finally {
+      repeat.mockRestore();
+    }
   });
 
   it("uses the first line ending even when it spans a block before the selection", () => {
