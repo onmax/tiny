@@ -208,6 +208,7 @@ const short = (tag: string) =>
 // them once they're read.
 interface Anchor {
   seen: number;
+  mapping: object | undefined;
   count: number;
   weight: number;
   // A scalar or pair in the node, outside its aliases and anchored collections.
@@ -239,6 +240,7 @@ function aliasCounter(
   const nodes = new Set<unknown>();
   const read: Read[] = [];
   const excessive = "Excessive alias count indicates a resource exhaustion attack";
+  let seen = 0;
   let exceeded = false;
   let done = 0;
   let why: string | undefined;
@@ -266,10 +268,20 @@ function aliasCounter(
       }
     }
     // A recursive alias can stall ordered checks until the document ends.
-    // A closed mapping with a pair weighs at least one, so its direct
+    // Even an open mapping with a pair weighs at least one, so its direct
     // references alone can prove the limit before we copy another merge.
     // The final ordered check still decides which error to report.
-    if (closed && exceeded) return excessive;
+    if (closed) {
+      while (!exceeded && seen < upTo) {
+        const [a] = read[seen++]!;
+        if (
+          ++a.seen > max &&
+          (a.leaf || (a.depth >= 0 && a.mapping && Object.keys(a.mapping).length))
+        )
+          exceeded = true;
+      }
+      if (exceeded) return excessive;
+    }
     return done > upTo ? undefined : why;
   };
   return [
@@ -278,7 +290,6 @@ function aliasCounter(
       : (name, depth, value, starts) => {
           if (starts === undefined) {
             const r: Read = [anchors.get(name)!, at()];
-            if (r[0]?.leaf && ++r[0].seen > max) exceeded = true;
             read.push(r);
             open?.aliases.push(r);
           } else if (!starts && open?.depth === depth + 1) {
@@ -288,6 +299,7 @@ function aliasCounter(
           } else {
             const anchor: Anchor = {
               seen: 1,
+              mapping: starts && !Array.isArray(value) ? (value as object) : undefined,
               count: 1,
               weight: 0,
               leaf: !starts,
@@ -471,12 +483,15 @@ function engine(options: ParseOptions, version: unknown, raw: ParseOptions): Eng
   // Where each `<<` that merges as a key ended, but was read as a value.
   const merges: number[] = [];
   const [count, check, reads, drop] = aliasCounter(limit);
-  // Whether every alias read counts: a custom collection tag may discard some.
-  // yaml's !!map and !!seq keep what they're on.
-  const final = tags.every((t) => !t.collection || t.tag === Y + t.collection || known.includes(t));
+  // Only an unresolved custom collection tag can still discard aliases.
+  // Keep the span identity across nested tags and scalar fallbacks.
+  const pendingTags = new Set<Span>();
+  const custom = tags.filter(
+    (t) => t.collection && t.tag !== Y + t.collection && !known.includes(t),
+  );
   const unmergeable = () =>
     later.push([new Error(MESSAGES[E.MERGE_SOURCE]), at(), reads(), merging]);
-  const over = () => final && !!check(undefined, true);
+  const over = () => !pendingTags.size && !!check(undefined, true);
   const [track, merge, scalars] = merger(
     (value, copy) => {
       const u = used.get(value);
@@ -695,7 +710,11 @@ function engine(options: ParseOptions, version: unknown, raw: ParseOptions): Eng
       }
       return value;
     },
+    startTag(name, span) {
+      if (custom.some((t) => t.tag === name)) pendingTags.add(span);
+    },
     explicit(value, name, kind, _, span) {
+      if (span) pendingTags.delete(span);
       const type = kind === "sequence" ? "seq" : kind === "mapping" ? "map" : "";
       if (type) {
         if (name === Y + type) return value;

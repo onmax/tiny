@@ -112,14 +112,23 @@ const SHAPES: [string, (n: number) => string, (string[] | Record<string, Read>)?
   ...[
     { suffix: "", prefix: "", item: "<<: *a" },
     { suffix: " after a recursive alias", prefix: "&root\nself: *root\n", item: "<<: *a" },
+    { suffix: " from an open mapping", prefix: "&a\n", item: "<<: *a" },
     { suffix: " in pairs", prefix: "", item: "!!pairs [{<<: *a}]" },
   ].map(({ suffix, prefix, item }): (typeof SHAPES)[number] => [
     "merges past the alias limit" + suffix,
     (n) => {
-      const keys = Array.from({ length: n }, (_, i) => `k${i}: 1`).join(", ");
-      return `${prefix}a: &a {${keys}}\nb:\n${`  - ${item}\n`.repeat(n)}`;
+      const keys = Array.from({ length: n }, (_, i) => `k${i}: 1`);
+      if (prefix === "&a\n") return `${prefix}${keys.join("\n")}\nb:\n${"  - <<: *a\n".repeat(n)}`;
+      return `${prefix}a: &a {${keys.join(", ")}}\nb:\n${`  - ${item}\n`.repeat(n)}`;
     },
-    { "tinyaml/yaml": (text) => yaml.parse(text, { logLevel: "silent", merge: true }) },
+    {
+      "tinyaml/yaml": (text) =>
+        yaml.parse(text, {
+          logLevel: "silent",
+          merge: true,
+          customTags: prefix ? [] : [{ tag: "!unused", collection: "seq", resolve: () => 1 }],
+        }),
+    },
     3_000,
   ]),
   [

@@ -82,6 +82,8 @@ export interface Engine {
   ): unknown;
   /** The tag of the value `implicit` or `explicit` returned last; `<<` merges when it's MERGE_TAG. */
   tag: string;
+  /** In yaml mode, a tag before its value is read. */
+  startTag?: ((tag: string, span: [number, number]) => void) | undefined;
   /** A key that isn't a string, to the string it's stored under. */
   key(key: unknown): string;
   /**
@@ -897,7 +899,10 @@ function parseProps(flow = false, split = false, node?: Props, comma?: boolean):
         if (lenient) props.end = pos;
       }
     }
-    if (yaml && ch === BANG) props.span = [start - 1, pos];
+    if (yaml && ch === BANG) {
+      props.span = [start - 1, pos];
+      engine.startTag?.(props.tag!, props.span);
+    }
     const next = src.charCodeAt(pos);
     if (
       !isBlank(next) &&

@@ -1082,6 +1082,8 @@ describe("parse", () => {
       const discarded = "a: &a {k: 1}\nb: !x [{<<: *a}, {<<: *a}, {<<: *a}]";
       agree([
         [over, merge],
+        [over, tag("seq", () => 1, merge)],
+        ["&a\nk: 1\nb: [{<<: *a}, {<<: *a}, {<<: *a}]", merge],
         [`&root\nself: *root\n${over}`, merge],
         [`${over}c: !!pairs [{<<: *a}]`, merge],
         [over, { merge: true, maxAliasCount: 0 }],
