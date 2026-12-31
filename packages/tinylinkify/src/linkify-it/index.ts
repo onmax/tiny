@@ -174,9 +174,10 @@ function compile(self: any) {
         enumerable: true,
         configurable: true,
       });
+    let made: RegExp | undefined;
     const get = () => {
-      const made = RegExp(source(), flags);
-      skip[name] = made.source;
+      // A frozen `re` keeps this getter, so it returns the same pattern again.
+      skip[name] ??= (made = RegExp(source(), flags)).source;
       set(made);
       return made;
     };
