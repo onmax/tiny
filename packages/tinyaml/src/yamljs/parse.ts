@@ -210,6 +210,8 @@ function requote(text: string): string {
   const out: string[] = [];
   // The next line past `i` that isn't blank.
   let ahead = 0;
+  // The next line from `end` that isn't blank or a comment.
+  let content = 0;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
     const [, head, body] = /^((?: *-(?= |$))* *)(.*)$/s.exec(line)!;
@@ -234,11 +236,10 @@ function requote(text: string): string {
     // after the last line that continues the value.
     let end = i + 1;
     if (value && value[0] !== "#")
-      for (let j = end; j < lines.length; j++) {
-        const next = lines[j]!;
-        if (/^\s*(?:#|$)/.test(next)) continue;
-        if (indentOf(next) <= indent) break;
-        end = j + 1;
+      for (;;) {
+        if (content < end) for (content = end; /^\s*(?:#|$)/.test(lines[content]!);) content++;
+        if (content >= lines.length || indentOf(lines[content]!) <= indent) break;
+        end = content + 1;
       }
     const rest = lines.slice(i + 1, end);
     // Outside a sequence entry, yamljs reads a line that's only a value, such

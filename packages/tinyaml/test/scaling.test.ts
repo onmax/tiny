@@ -171,6 +171,7 @@ const SHAPES: [string, (n: number) => string, (string[] | Record<string, Read>)?
     (n) => `a: @b\n${"  # c\n\n".repeat(n)}`,
     ["tinyaml/yamljs"],
   ],
+  ["comments indented with tabs", (n) => `a: @b\n${"\t# c\n".repeat(n)}`, ["tinyaml/yamljs"]],
   ["trailing comments", (n) => `- a # c\n`.repeat(n)],
   ["lines before an error", (n) => `${"- a\n".repeat(n)}]`],
 ];
