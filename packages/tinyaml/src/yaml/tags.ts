@@ -105,10 +105,8 @@ export class Pair {
 
 export abstract class Collection {
   items: any[] = [];
-  #value: unknown;
-  #flush: (() => void) | undefined;
-  constructor(value: unknown, flush?: () => void) {
-    this.#flush = flush;
+  #value: object;
+  constructor(value: object) {
     this.#value = value;
   }
   abstract find(key: unknown): any;
@@ -119,11 +117,7 @@ export abstract class Collection {
   has(key: unknown): boolean {
     return this.find(key) !== undefined;
   }
-  raw(): unknown {
-    return this.#value;
-  }
   toJSON(): any {
-    this.#flush?.();
     return this.#value;
   }
   toString(): string {
@@ -153,27 +147,21 @@ export class YAMLMap extends Collection {
 }
 
 /** `value` as a node, with each object in it as one node. */
-export function toNode(
-  value: unknown,
-  builtin = false,
-  flush?: () => void,
-  nodes = new Map<unknown, Scalar | Collection>(),
-): any {
+export function toNode(value: unknown, nodes = new Map<unknown, Scalar | Collection>()): any {
   let node = nodes.get(value);
   if (node) return node;
   const seq = Array.isArray(value);
   if (!seq && Object.getPrototypeOf(value ?? 0) !== Object.prototype) return new Scalar(value);
-  const out = seq ? new YAMLSeq(value, flush) : new YAMLMap(value, flush);
+  const out = seq ? new YAMLSeq(value) : new YAMLMap(value as object);
   nodes.set(value, out);
   out.items = seq
-    ? value.map((v) => toNode(v, builtin, flush, nodes))
+    ? value.map((v) => toNode(v, nodes))
     : (written.get(value as object) ?? Object.entries(value as object)).map(
         ([k, v, name = k as string, bare]) =>
           // yaml's merge key is a new symbol each time.
           new Pair(
-            k === MERGE ? new Scalar(Symbol("<<")) : toNode(k, builtin, flush, nodes),
-            // Built-in tags only need the raw merge value, even for !!omap.
-            bare ? null : builtin && k === MERGE ? new Scalar(v) : toNode(v, builtin, flush, nodes),
+            k === MERGE ? new Scalar(Symbol("<<")) : toNode(k, nodes),
+            bare ? null : toNode(v, nodes),
             name,
           ),
       );

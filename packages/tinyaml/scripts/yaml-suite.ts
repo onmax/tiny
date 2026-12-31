@@ -33,11 +33,10 @@ const optionSets: Record<string, ParseOptions> = {
 
 // Every option set but json differs on these. yaml turns a collection key
 // into a string from its source; tinyaml, which never sees the source, writes
-// its own (4FJ6, 6BFJ, M2N8), and two such keys collide in X38W. The rest
-// are invalid YAML both reject, with another error code.
+// its own (6BFJ), and two such keys collide in X38W. The rest are invalid
+// YAML both reject, with another error code.
 const KNOWN = [
   "236B: other error code",
-  "4FJ6: different value",
   "4HVU: other error code",
   "5U3A: other error code",
   "6BFJ: different value",
@@ -54,7 +53,6 @@ const KNOWN = [
   "H7J7: other error code",
   "JY7Z: other error code",
   "M2N8/00: different value",
-  "M2N8/01: different value",
   "MUS6/01: other error code",
   "RHX7: other error code",
   "SY6V: other error code",

@@ -207,11 +207,6 @@ const short = (tag: string) =>
 // alias, so the parser records the anchors and aliases, and `check` replays
 // them once they're read.
 interface Anchor {
-  seen: number;
-  minimum?: number;
-  stable?: boolean;
-  waiting?: Set<Anchor>;
-  mapping: object | undefined;
   count: number;
   weight: number;
   // A scalar or pair in the node, outside its aliases and anchored collections.
@@ -221,30 +216,20 @@ interface Anchor {
   aliases: Read[];
   kids: Anchor[];
   parent: Anchor | undefined;
-  // Its collection's depth while it's open, then -1.
+  // Its collection's depth while it's open.
   depth: number;
   at: number;
 }
 type Read = [anchor: Anchor, at: number];
 
-// `check` with `closed` stops at an alias to a collection that's still open,
-// whose weight isn't known yet. Also returns how many aliases are read, and a
-// function that forgets those read after `from`, where a collection a tag
-// discards starts.
+// Also returns how many aliases are read, and a function that forgets those
+// read after `from`, where a collection a tag discards starts.
 function aliasCounter(
   max: number,
-): [
-  Engine["anchor"],
-  (upTo?: number, closed?: boolean) => string | undefined,
-  () => number,
-  (from: number) => void,
-] {
+): [Engine["anchor"], (upTo?: number) => string | undefined, () => number, (from: number) => void] {
   const anchors = new Map<string, Anchor>();
   const nodes = new Set<unknown>();
   const read: Read[] = [];
-  const excessive = "Excessive alias count indicates a resource exhaustion attack";
-  let seen = 0;
-  let exceeded = false;
   let done = 0;
   let why: string | undefined;
   let open: Anchor | undefined;
@@ -254,61 +239,22 @@ function aliasCounter(
     Array.isArray(value)
       ? value.some(hasLeaf)
       : Object.getPrototypeOf(value) !== Object.prototype || Object.keys(value).length > 0;
-  // An alias may be read before its open mapping gets its first key.
-  // Keep the mapping live through indirect aliases until it has a pair.
-  const minimum = (a: Anchor, owner: Anchor) => {
-    if (!a.minimum && a.mapping) {
-      if (Object.keys(a.mapping).length) a.minimum = 1;
-      else if (a.depth >= 0 || !owner.mapping) owner.mapping = a.mapping;
-    }
-    return a.minimum ?? 0;
-  };
-  // Cache even recursive zeroes. A zero needs another look only when a
-  // dependency first acquires positive weight.
-  let weighing: Anchor;
-  const weight = (a: Anchor) => {
-    if (!a.weight) (a.waiting ??= new Set()).add(weighing);
-    return a.count * a.weight;
-  };
-  const weigh = (anchor: Anchor, lower?: Anchor): number =>
+  const weigh = (anchor: Anchor): number =>
     anchor.aliases.reduce(
-      (most, [a]) => Math.max(most, lower ? minimum(a, lower) : weight(a)),
-      anchor.kids.reduce((most, a) => Math.max(most, weigh(a, lower)), +anchor.leaf),
+      (most, [a]) => Math.max(most, a.count * a.weight),
+      anchor.kids.reduce((most, a) => Math.max(most, weigh(a)), +anchor.leaf),
     );
-  const check = (upTo = read.length, closed?: boolean) => {
+  const check = (upTo = read.length) => {
     while (!why && done < upTo) {
-      const [anchor] = read[done]!;
-      if (closed && anchor.depth >= 0) break;
-      done++;
+      const [anchor] = read[done++]!;
       if (!max) why = "Alias resolution is disabled";
       else {
-        if (!anchor.stable) {
-          weighing = anchor;
-          anchor.weight = weigh(anchor);
-          if (anchor.weight && anchor.waiting) {
-            for (const other of anchor.waiting) if (!other.weight) other.stable = false;
-            anchor.waiting.clear();
-          }
-          anchor.stable = true;
-        }
-        if (++anchor.count * anchor.weight > max) why = excessive;
+        anchor.weight ||= weigh(anchor);
+        if (++anchor.count * anchor.weight > max)
+          why = "Excessive alias count indicates a resource exhaustion attack";
       }
     }
-    // A recursive alias can stall ordered checks until the document ends.
-    // Even an open mapping with a pair weighs at least one, so its direct
-    // references alone can prove the limit before we copy another merge.
-    // The final ordered check still decides which error to report.
-    if (closed) {
-      while (!exceeded && seen < upTo) {
-        const [a] = read[seen++]!;
-        // A sequence can contain only aliases. Use the minimum weights
-        // established by earlier reads without advancing the ordered check.
-        if (a.depth < 0) a.minimum ??= weigh(a, a);
-        if (++a.seen > max && minimum(a, a)) exceeded = true;
-      }
-      if (exceeded) return excessive;
-    }
-    return done > upTo ? undefined : why;
+    return why;
   };
   return [
     max < 0
@@ -320,21 +266,16 @@ function aliasCounter(
             open?.aliases.push(r);
           } else if (!starts && open?.depth === depth + 1) {
             open.leaf = leafIn(value as object);
-            open.depth = -1;
             open = open.parent;
           } else {
-            // SAFETY: starts marks a collection, so a non-array value is a mapping.
-            const mapping = starts && !Array.isArray(value) ? (value as object) : undefined;
             const anchor: Anchor = {
-              seen: 1,
-              mapping,
               count: 1,
               weight: 0,
               leaf: !starts,
               aliases: [],
               kids: [],
               parent: open,
-              depth: starts ? depth : -1,
+              depth,
               at: at(),
             };
             anchors.set(name, anchor);
@@ -364,7 +305,6 @@ function aliasCounter(
 function entries(
   map: object,
   mergeable: (source: unknown) => boolean,
-  select: (sources: unknown[]) => unknown[],
   seen = new Set<object>(),
 ): Iterable<[unknown, unknown]> {
   const pairs = written.get(map);
@@ -374,10 +314,9 @@ function entries(
   for (const [key, value] of pairs)
     if (key !== MERGE) out.set(key, value);
     else
-      for (const source of Array.isArray(value) ? select(value) : [value])
+      for (const source of Array.isArray(value) ? value : [value])
         if (mergeable(source) && !seen.has(source))
-          for (const [k, v] of entries(source, mergeable, select, seen))
-            if (!out.has(k)) out.set(k, v);
+          for (const [k, v] of entries(source, mergeable, seen)) if (!out.has(k)) out.set(k, v);
   return out;
 }
 
@@ -390,39 +329,18 @@ function entries(
 function merger(
   note: (value: object, copy?: object) => void,
   reject: () => void,
-): [
-  NonNullable<Engine["anchor"]>,
-  NonNullable<Engine["merge"]>,
-  WeakSet<object>,
-  (sources: unknown[]) => unknown[],
-  (source: unknown) => boolean,
-] {
+): [NonNullable<Engine["anchor"]>, NonNullable<Engine["merge"]>, WeakSet<object>] {
   // When each anchored node opened and closed, and its anchor, which names
   // the node's latest copy.
   const nodes = new WeakMap<object, [number, number, { name: string; value: unknown }?]>();
   const scalars = new WeakSet<object>();
   // yaml's !!omap is a sequence.
-  const mergeable = (source: unknown): source is object =>
+  const mergeable = (source: unknown) =>
     !!source &&
     typeof source === "object" &&
     !Array.isArray(source) &&
     !scalars.has(source) &&
     !(source instanceof Map);
-  // Keep one invalid source for the deferred error and omit empty maps.
-  // An open mapping can still gain keys, and an open list can grow.
-  const lists = new WeakMap<unknown[], [number, unknown[]]>();
-  const select = (sources: unknown[]) => {
-    const cached = lists.get(sources);
-    if (cached && cached[0] === sources.length) return cached[1];
-    let invalid = false;
-    const work = sources.filter((source) => {
-      if (!mergeable(source)) return !invalid && (invalid = true);
-      if (nodes.get(source)?.[1] === Infinity || written.has(source)) return true;
-      return Object.keys(source).length > 0;
-    });
-    lists.set(sources, [sources.length, work]);
-    return work;
-  };
   let clock = 0;
   return [
     (name, _, value, starts) => {
@@ -437,8 +355,8 @@ function merger(
         reject();
         return {};
       }
-      const [from, to] = nodes.get(source) ?? [];
-      if (from === undefined && !written.has(source)) return source;
+      const [from, to] = nodes.get(source as object) ?? [];
+      if (from === undefined && !written.has(source as object)) return source;
       const copies = new Map<object, any>();
       const copy = (value: unknown): unknown => {
         if (from === undefined || !value || typeof value !== "object" || scalars.has(value))
@@ -478,15 +396,13 @@ function merger(
       };
       // Where keys share a name, as 1 and "1" do, the first one wins.
       const out = {};
-      for (const [k, v] of entries(source, mergeable, select)) {
+      for (const [k, v] of entries(source as object, mergeable)) {
         const value = copy(v);
         if (!Object.hasOwn(out, String(k))) define(out, String(k), value);
       }
       return out;
     },
     scalars,
-    select,
-    mergeable,
   ];
 }
 
@@ -510,9 +426,11 @@ function engine(options: ParseOptions, version: unknown, raw: ParseOptions): Eng
       counts.push([u, at()]);
     }
   };
-  // Whether a mapping has `written` pairs yet, and the last one that merges.
+  // Whether a mapping has `written` pairs yet, the last one that merges, and
+  // how many sources of its `<<` are left to merge.
   let specials = false;
   let merging: object | undefined;
+  let left = 0;
   // A mapping's `written` pairs, which start as its entries so far.
   const pairsOf = (map: object): Written[] => {
     let pairs = written.get(map);
@@ -531,27 +449,13 @@ function engine(options: ParseOptions, version: unknown, raw: ParseOptions): Eng
   // Where each `<<` that merges as a key ended, but was read as a value.
   const merges: number[] = [];
   const [count, check, reads, drop] = aliasCounter(limit);
-  // Only an unresolved custom collection tag can still discard aliases.
-  // Keep the span identity across nested tags and scalar fallbacks.
-  const pendingTags = new Set<Span>();
-  const custom = tags.filter(
-    (t) => t.collection && t.tag !== Y + t.collection && !known.includes(t),
-  );
   const unmergeable = () =>
     later.push([new Error(MESSAGES[E.MERGE_SOURCE]), at(), reads(), merging]);
-  let exceeded = false;
-  let committed = 0;
-  const [track, merge, scalars, select, mergeable] = merger((value, copy) => {
+  const [track, merge, scalars] = merger((value, copy) => {
     const u = used.get(value);
     if (!copy) use(u);
     else if (u) used.set(copy, Object.assign(u, [copy, 1]));
   }, unmergeable);
-  // A custom tag can discard the aliases it contains. Delay expensive
-  // copies until its resolver requests JSON or keeps a valid collection.
-  const deferred: [number, () => void][] = [];
-  const materialize = () => {
-    for (const [, copy] of deferred.splice(0)) copy();
-  };
   // yaml reports a tag's error on the tag, or on a plain scalar without one.
   const resolve = (type: Tag, input: unknown, span?: Span): unknown => {
     const onError = (message: string) =>
@@ -573,17 +477,7 @@ function engine(options: ParseOptions, version: unknown, raw: ParseOptions): Eng
     // A collection tag may return the node it was given, or nothing for it.
     if (type.collection) value ??= input;
     const node = value instanceof Scalar || value instanceof Collection;
-    if (type.collection && !known.includes(type) && deferred.length) {
-      if (!node) {
-        while (deferred.length && deferred.at(-1)![0] > span![0]) deferred.pop();
-      } else if (!pendingTags.size) {
-        exceeded ||= !!check(undefined, true);
-        if (exceeded) deferred.length = 0;
-        else materialize();
-      }
-    }
-    if (value instanceof Collection) value = value.raw();
-    else if (value instanceof Scalar) value = value.toJSON();
+    if (node) value = (value as Scalar).toJSON();
     if (value === MERGE) {
       self.tag = MERGE_TAG;
       if (span) merges.push(at());
@@ -595,12 +489,12 @@ function engine(options: ParseOptions, version: unknown, raw: ParseOptions): Eng
     const kept = node || known.includes(type);
     if (type.collection && !kept) {
       const from = span![0];
-      const container = input instanceof Collection ? input.raw() : input;
+      const container = (input as Collection).toJSON();
       for (let i = uses.length; i-- && uses[i]![3] > from;)
         if (uses[i]![0] !== container) uses.splice(i, 1);
       while (counts.length && counts.at(-1)![1] > from) counts.pop()![0][1]--;
       drop(from);
-      while (later.length && later.at(-1)![1] > from) later.pop();
+      later = later.filter((l) => l[1] <= from);
     }
     // yaml's !!omap reads its mappings' pairs without merging them.
     if (type === omap) {
@@ -661,29 +555,15 @@ function engine(options: ParseOptions, version: unknown, raw: ParseOptions): Eng
       count?.(name, depth, value, starts);
       track(name, depth, value, starts);
     },
-    startMerge(map, value) {
-      bare = false;
-      merging = map;
-      // Preserve the pair for tag validation, but skip both conversion
-      // and iteration of a sequence once the alias error is inevitable.
-      exceeded ||= !!check(pendingTags.size ? committed : undefined, true);
-      pairsOf(map).push([MERGE, exceeded && value ? {} : value, "<<"]);
-      return exceeded ? [] : Array.isArray(value) ? select(value) : [value];
-    },
     merge(source, anchors, map, value) {
-      const u = used.get(source);
-      if (pendingTags.size && u && u[1] > limit && limit >= 0 && mergeable(source)) {
-        deferred.push([
-          at(),
-          () => {
-            const copy = merge(source, anchors, map, value);
-            if (copy && typeof copy === "object")
-              for (const [k, v] of Object.entries(copy))
-                if (!Object.hasOwn(map, k)) define(map, k, v);
-          },
-        ]);
-        return {};
+      bare = false;
+      if (!left--) {
+        pairsOf(map).push([MERGE, value, "<<"]);
+        left = ((Array.isArray(value) && value.length) || 1) - 1;
       }
+      merging = map;
+      // A `<<` of an empty sequence merges nothing.
+      if (Array.isArray(value) && !value.length) return;
       return merge(source, anchors, map, value);
     },
     // yaml reads on to the end of the second document, and then rejects
@@ -724,7 +604,12 @@ function engine(options: ParseOptions, version: unknown, raw: ParseOptions): Eng
         // tells them apart only by how they're written out. A key a merge
         // copied in has no pair.
         if (!fresh)
-          repeated = key === Object(key) || (seen ? key === key && seen.has(key) : key === name);
+          repeated =
+            key === Object(key)
+              ? !!seen && [...seen].some((k) => k === Object(k))
+              : seen
+                ? key === key && seen.has(key)
+                : key === name;
         keys.set(name, (seen ?? new Set()).add(key));
         pairs.push(bare ? [key, value, name, true] : [key, value, name]);
         bare = false;
@@ -783,14 +668,7 @@ function engine(options: ParseOptions, version: unknown, raw: ParseOptions): Eng
       }
       return value;
     },
-    startTag(name, span) {
-      if (custom.some((t) => t.tag === name)) {
-        if (!pendingTags.size) committed = reads();
-        pendingTags.add(span);
-      }
-    },
     explicit(value, name, kind, _, span) {
-      if (span) pendingTags.delete(span);
       const type = kind === "sequence" ? "seq" : kind === "mapping" ? "map" : "";
       if (type) {
         if (name === Y + type) return value;
@@ -801,11 +679,7 @@ function engine(options: ParseOptions, version: unknown, raw: ParseOptions): Eng
         // yaml merges a `<<` item of its !!pairs, which has nothing to merge.
         if (found === known[3] && merges.at(-1)! > span![1] && (value as unknown[]).includes("<<"))
           unmergeable();
-        if (found) {
-          const builtin = known.includes(found);
-          const flush = !builtin && deferred.length ? materialize : undefined;
-          return resolve(found, toNode(value, builtin, flush), span);
-        }
+        if (found) return resolve(found, toNode(value), span);
         if (kt) {
           here(
             "BAD_COLLECTION_TYPE",

@@ -82,8 +82,6 @@ export interface Engine {
   ): unknown;
   /** The tag of the value `implicit` or `explicit` returned last; `<<` merges when it's MERGE_TAG. */
   tag: string;
-  /** In yaml mode, a tag before its value is read. */
-  startTag?: ((tag: string, span: [number, number]) => void) | undefined;
   /** A key that isn't a string, to the string it's stored under. */
   key(key: unknown): string;
   /**
@@ -114,20 +112,14 @@ export interface Engine {
    * anchor it hasn't read.
    */
   anchor?: ((name: string, depth: number, value?: unknown, starts?: boolean) => void) | undefined;
-  /** In yaml mode, record the pair and select the sources to visit. */
-  startMerge?: ((map: Record<string, unknown>, value: unknown) => unknown[]) | undefined;
   /**
    * What a `<<` merges the keys of in place of `source`, read only in `js5`
    * and `yaml` mode, called on each source of the `<<` in `map` whose value
-   * is `value`. `anchors` are the current document's.
+   * is `value`. `anchors` are the current document's. In `yaml` mode, a `<<`
+   * without sources calls it once, its return ignored.
    */
   merge?:
-    | ((
-        source: unknown,
-        anchors: Map<string, unknown>,
-        map: Record<string, unknown>,
-        value: unknown,
-      ) => unknown)
+    | ((source: unknown, anchors: Map<string, unknown>, map: object, value: unknown) => unknown)
     | undefined;
   // The next four are js-yaml 5's: the parser reads them only when the engine
   // is neither `lenient` nor `spec`, so the other entries' builds drop them.
@@ -311,9 +303,7 @@ let handles = new Map<string, string>();
 // a document parsed inside another gives the outer one's back.
 // js-yaml 4 maps its marks itself, in ../js-yaml/load.ts.
 let marked: [string, string, ReturnType<typeof countLines>] | undefined;
-let mapped:
-  | [input: string, buffer: string, i: number, dropped: number, marks: number[]]
-  | undefined;
+let mapped: [input: string, buffer: string, i: number, dropped: number] | undefined;
 
 /**
  * What counts the line breaks in `text` before an offset, on from the last,
@@ -370,37 +360,22 @@ export function original(
   let i = 0;
   // How many characters of `input` the copy dropped before `i`.
   let dropped = 0;
-  let marks: number[] = [];
-  if (
-    (repeats || yaml) &&
-    mapped?.[0] === input &&
-    mapped[1] === buffer &&
-    (yaml || mapped[2] - mapped[3] <= position)
-  ) {
-    [, , i, dropped, marks] = mapped;
-    // A tag's warning points before those in its collection. Only undo
-    // marks that normalization dropped, leaving literal ones in scalars.
-    if (yaml && i - dropped > position) {
-      while (i && i - dropped >= position) {
-        i--;
-        if (input[i] === "\r" && input[i + 1] === "\n") dropped--;
-        else if (marks.at(-1) === i) {
-          marks.pop();
-          dropped--;
-        }
-      }
+  if ((repeats || yaml) && mapped?.[0] === input && mapped[1] === buffer) {
+    [, , i, dropped] = mapped;
+    // A tag's warning points before those in its collection. A byte order
+    // mark on the way back starts it over, as it may be in the copy too.
+    if (i - dropped > position) {
+      while (i && i - dropped >= position && input[i - 1] !== "\uFEFF")
+        if (input[--i] === "\r" && input[i + 1] === "\n") dropped--;
+      if (i - dropped >= position) i = dropped = 0;
     }
   }
   // Whether the copy dropped the byte order mark at `i`: the first one, or
   // one the copy doesn't have there. A position points past those it's at.
   const bom = (i: number) => input[i] === "\uFEFF" && (!i || buffer[i - dropped] !== "\uFEFF");
   for (; i - dropped < position || (!lenient && bom(i)); i++)
-    if (input[i] === "\r" && input[i + 1] === "\n") dropped++;
-    else if (!lenient && bom(i)) {
-      if (yaml) marks.push(i);
-      dropped++;
-    }
-  if ((repeats || yaml) && marked) mapped = [input, buffer, i, dropped, marks];
+    if ((input[i] === "\r" && input[i + 1] === "\n") || (!lenient && bom(i))) dropped++;
+  if ((repeats || yaml) && marked) mapped = [input, buffer, i, dropped];
   return position + dropped;
 }
 
@@ -905,10 +880,7 @@ function parseProps(flow = false, split = false, node?: Props, comma?: boolean):
         if (lenient) props.end = pos;
       }
     }
-    if (yaml && ch === BANG) {
-      props.span = [start - 1, pos];
-      engine.startTag?.(props.tag!, props.span);
-    }
+    if (yaml && ch === BANG) props.span = [start - 1, pos];
     const next = src.charCodeAt(pos);
     if (
       !isBlank(next) &&
@@ -1290,11 +1262,12 @@ function setKey(
     const end = pos;
     // js-yaml 5 points at the `<<` for what's wrong with what it merges.
     if (js5) pos = at;
-    let sources = Array.isArray(value) && !(js5 && engine.mapping?.(value)) ? value : [value];
+    const sources = Array.isArray(value) && !(js5 && engine.mapping?.(value)) ? value : [value];
     if ((js5 || mergeSize) && sources.length > 100) fail(E.MERGE_SIZE);
     let keys = overridable.get(map);
     if (!keys) overridable.set(map, (keys = new Set()));
-    if (yaml && engine.startMerge) sources = engine.startMerge(map, value);
+    // yaml's collection tags still see a `<<` that merges nothing.
+    if (yaml && !sources.length) engine.merge?.(MERGE, anchors, map, value);
     // Merging a mapping again adds nothing, and std and yamljs have no cap
     // that would count it.
     for (let source of repeats || first ? new Set(sources) : sources) {

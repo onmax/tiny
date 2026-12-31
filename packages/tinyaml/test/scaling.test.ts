@@ -87,7 +87,7 @@ const SHAPES: [string, (n: number) => string, (string[] | Record<string, Read>)?
   ],
   [
     "unknown tags in an unknown tag's collection, as in CloudFormation",
-    (n) => `- !If ["a\uFEFFb", !Ref X]\r\n`.repeat(n),
+    (n) => `- !If [c, !Ref X]\r\n`.repeat(n),
     ["tinyaml/yaml"],
     4_000,
   ],
@@ -110,109 +110,11 @@ const SHAPES: [string, (n: number) => string, (string[] | Record<string, Read>)?
     2_000,
   ],
   [
-    "copying a merge of empty mappings",
-    (n) => `s: &s [${"{}, ".repeat(n)}]\nm: &m {<<: *s}\nb:\n${"  - <<: *m\n".repeat(n)}`,
-    { "tinyaml/yaml": (text) => yaml.parse(text, { merge: true, maxAliasCount: 2 }) },
-  ],
-  [
-    "counting recursive zero-weight aliases",
-    (n) => `a: &a [${"*a, ".repeat(n)}]\nb: [${"*a, ".repeat(n)}]`,
-    ["tinyaml/yaml"],
-  ],
-  [
-    "keeping a tagged collection past the merge limit",
-    (n) => {
-      const keys = Array.from({ length: n }, (_, i) => `k${i}: 1`).join(", ");
-      return `a: &a {${keys}}\nb: !x [${"{<<: *a}, ".repeat(n)}]`;
-    },
-    {
-      "tinyaml/yaml": (text) =>
-        yaml.parse(text, {
-          merge: true,
-          maxAliasCount: 2,
-          customTags: [{ tag: "!x", collection: "seq", resolve: (node) => node }],
-        }),
-    },
-  ],
-  [
-    "reusing zero-weight aliases in a merge",
-    (n) => `a: &a []\ns: &s [${"*a, ".repeat(n)}]\nb:\n${"  - <<: *s\n".repeat(n)}`,
-    { "tinyaml/yaml": (text) => yaml.parse(text, { merge: true, maxAliasCount: 2 }) },
-  ],
-  [
-    "reusing invalid merge sources mixed with empty mappings in pairs",
-    (n) => `s: &s [${"[], {}, ".repeat(n)}]\nb:\n${"  - !!pairs [{<<: *s}]\n".repeat(n)}`,
-    { "tinyaml/yaml": (text) => yaml.parse(text, { merge: true, maxAliasCount: 2 }) },
-  ],
-  [
-    "reusing a sequence of invalid zero-weight merge sources",
-    (n) => `sources: &s [${"[], ".repeat(n)}]\nb:\n${"  - <<: *s\n".repeat(n)}`,
-    { "tinyaml/yaml": (text) => yaml.parse(text, { merge: true, maxAliasCount: 2 }) },
-  ],
-  [
-    "merging an indirect alias first read before its mapping has keys",
-    (n) => {
-      const keys = Array.from({ length: n }, (_, i) => `k${i}: 1`).join("\n");
-      return `&root\nfirst: {sources: &s [*root], <<: []}\n${keys}\nb:\n${"  - <<: *s\n".repeat(n)}`;
-    },
-    { "tinyaml/yaml": (text) => yaml.parse(text, { merge: true, maxAliasCount: 2 }) },
-  ],
-  [
-    "merging inside custom tags after exceeding the alias limit",
-    (n) => {
-      const keys = Array.from({ length: n }, (_, i) => `k${i}: 1`).join(", ");
-      return `a: &a {${keys}}\nb: [*a, *a]\nc:\n${"  - !x [{<<: *a}]\n".repeat(n)}`;
-    },
-    {
-      "tinyaml/yaml": (text) =>
-        yaml.parse(text, {
-          merge: true,
-          maxAliasCount: 2,
-          customTags: [{ tag: "!x", collection: "seq", resolve: () => 1 }],
-        }),
-    },
-  ],
-  ...[true, false].map((indirect): (typeof SHAPES)[number] => [
-    indirect
-      ? "merging aliases through a sequence after a recursive alias"
-      : "merging a rejected sequence repeatedly",
-    (n) => {
-      const sources = indirect
-        ? `&root\nself: *root\na: &a {${Array.from({ length: n }, (_, i) => `k${i}: 1`).join(", ")}}\nsources: &s [*a]`
-        : `sources: &s [${"{k: 1}, ".repeat(n)}]`;
-      return `${sources}\nb:\n${"  - <<: *s\n".repeat(n)}`;
-    },
-    { "tinyaml/yaml": (text) => yaml.parse(text, { merge: true, maxAliasCount: 2 }) },
-  ]),
-  ...[
-    { suffix: "", prefix: "", item: "<<: *a" },
-    { suffix: " after a recursive alias", prefix: "&root\nself: *root\n", item: "<<: *a" },
-    { suffix: " from an open mapping", prefix: "&a\n", item: "<<: *a" },
-    { suffix: " in pairs", prefix: "", item: "!!pairs [{<<: *a}]" },
-  ].map(({ suffix, prefix, item }): (typeof SHAPES)[number] => [
-    "merges past the alias limit" + suffix,
-    (n) => {
-      const keys = Array.from({ length: n }, (_, i) => `k${i}: 1`);
-      if (prefix === "&a\n") return `${prefix}${keys.join("\n")}\nb:\n${"  - <<: *a\n".repeat(n)}`;
-      return `${prefix}a: &a {${keys.join(", ")}}\nb:\n${`  - ${item}\n`.repeat(n)}`;
-    },
-    {
-      "tinyaml/yaml": (text) =>
-        yaml.parse(text, {
-          logLevel: "silent",
-          merge: true,
-          customTags: prefix ? [] : [{ tag: "!unused", collection: "seq", resolve: () => 1 }],
-        }),
-    },
-    3_000,
-  ]),
-  [
     "aliases and collections a tag discards in an anchored list",
-    (n) => `&l\n- &a 1\n${"- *a\n- {<<: 1}\n- !x [1]\n".repeat(n)}`,
+    (n) => `&l\n- &a 1\n${"- *a\n- !x [1]\n".repeat(n)}`,
     {
       "tinyaml/yaml": (text) =>
         yaml.parse(text, {
-          merge: true,
           maxAliasCount: 1e9,
           customTags: [{ tag: "!x", collection: "seq", resolve: () => 1 }],
         }),
