@@ -138,9 +138,9 @@ function createNormalizer() {
 // regular expressions were, gets no shortcuts.
 interface Shortcuts {
   patterns?: RegExp[] | undefined;
-  /** What every fuzzy link has: a dot and then one of the TLDs. */
-  tlds?: string;
-  tld?: RegExp;
+  /** How every fuzzy link's host ends: a dot, a TLD and nothing that goes on. */
+  ends?: string;
+  end?: RegExp;
   /** The source of each pattern compiled so far, by its name in `re`. */
   [name: string]: unknown;
 }
@@ -265,10 +265,7 @@ function compile(self: any) {
   // The record for links found without a schema.
   self.__compiled__[""] = { validate: null, normalize: createNormalizer() };
 
-  const slist = Object.keys(self.__compiled__)
-    .filter((name) => name.length > 0 && self.__compiled__[name])
-    .map(escapeRE)
-    .join("|");
+  const slist = Object.keys(self.__compiled__).filter(Boolean).map(escapeRE).join("|");
   const schema = () => `(^|(?!_)(?:[><｜]|${src_ZPCc}))(${slist})`;
   make("schema_test", "i", schema);
   make("schema_search", "ig", schema);
@@ -276,7 +273,7 @@ function compile(self: any) {
   make("pretest", "i", () => `(${schema()})|(${host()})|@`);
 
   skip.patterns = patterns;
-  if (plain) skip.tlds = `\\.(?:${src_tlds})`;
+  if (plain) skip.ends = `\\.(?:${src_tlds})(?![\\w|=]|\\.[a-z\\d])`;
 }
 
 /** A link `match` found. */
@@ -463,7 +460,19 @@ const NAME = /[-;:&=+$,".\w]/;
 function emailStart(text: string): number {
   for (let at = INDEX_OF.call(text, "@"); at >= 0; at = INDEX_OF.call(text, "@", at + 1))
     if (at && EXEC.call(NAME, text[at - 1]!)) return Math.max(0, at - 65);
-  return -1;
+  return text.length + 1;
+}
+
+/**
+ * Where the default fuzzy link pattern can next match: at the space before the
+ * next end of a host, or past the text's end when there's none.
+ */
+function linkStart(text: string, from: number, end: RegExp): number {
+  end.lastIndex = from;
+  let at = EXEC.call(end, text)?.index ?? text.length + 1;
+  // linkify-it takes any character before half a surrogate pair as part of a host.
+  while (at > from && (text[at]! > " " || text[at + 1]! >= "\udc00")) at--;
+  return at;
 }
 
 proto.match = function match(text: string) {
@@ -508,40 +517,35 @@ proto.match = function match(text: string) {
   if (this.__opts__.fuzzyLink && this.__compiled__["http:"]) {
     re = this.__opts__.fuzzyIP ? this.re.link_fuzzy_global : this.re.link_no_ip_fuzzy_global;
     re.lastIndex = 0;
-    if (
-      !(
-        typeof text === "string" &&
-        unchanged(re, skip?.link_no_ip_fuzzy_global) &&
-        skip?.tlds &&
-        EXEC.call((skip.tld ??= RegExp(skip.tlds, "i")), text) === null
-      )
-    ) {
-      while ((m = re.exec(text)) !== null) {
-        type_fuzzy_link.push({
-          schema: "",
-          index: m.index + m[1].length,
-          lastIndex: m.index + m[0].length,
-        });
-      }
+    const end =
+      typeof text === "string" &&
+      unchanged(re, skip?.link_no_ip_fuzzy_global) &&
+      skip?.ends &&
+      (skip.end ??= RegExp(skip.ends, "ig"));
+    for (;;) {
+      if (end) re.lastIndex = linkStart(text, re.lastIndex, end);
+      if ((m = re.exec(text)) === null) break;
+      type_fuzzy_link.push({
+        schema: "",
+        index: m.index + m[1].length,
+        lastIndex: m.index + m[0].length,
+      });
     }
   }
 
   if (this.__opts__.fuzzyEmail && this.__compiled__["mailto:"]) {
     re = this.re.email_fuzzy_global;
-    re.lastIndex = 0;
     const from =
       skip && typeof text === "string" && unchanged(re, skip.email_fuzzy_global)
         ? emailStart(text)
         : 0;
-    if (from >= 0) {
-      re.lastIndex = from;
-      while ((m = re.exec(text)) !== null) {
-        type_fuzzy_email.push({
-          schema: "mailto:",
-          index: m.index + m[1].length,
-          lastIndex: m.index + m[0].length,
-        });
-      }
+    re.lastIndex = from;
+    while ((m = re.exec(text)) !== null) {
+      type_fuzzy_email.push({
+        schema: "mailto:",
+        index: m.index + m[1].length,
+        lastIndex: m.index + m[0].length,
+      });
     }
   }
 
@@ -569,9 +573,7 @@ proto.match = function match(text: string) {
       continue;
     }
 
-    if (candidate === candidates[0]) indexes[0]!++;
-    else if (candidate === candidates[1]) indexes[1]!++;
-    else indexes[2]!++;
+    indexes[candidates.indexOf(candidate)]!++;
 
     if (candidate.index < lastIndex) continue;
 
@@ -605,18 +607,16 @@ proto.matchAtStart = function matchAtStart(text: string) {
 proto.tlds = function tlds(list: string | string[], keepOld?: boolean) {
   list = Array.isArray(list) ? list : [list];
 
-  if (!keepOld) {
+  if (keepOld)
+    this.__tlds__ = this.__tlds__
+      .concat(list)
+      .sort()
+      .filter((el: string, idx: number, arr: string[]) => el !== arr[idx - 1])
+      .reverse();
+  else {
     this.__tlds__ = list.slice();
     this.__tlds_replaced__ = true;
-    compile(this);
-    return this;
   }
-
-  this.__tlds__ = this.__tlds__
-    .concat(list)
-    .sort()
-    .filter((el: string, idx: number, arr: string[]) => el !== arr[idx - 1])
-    .reverse();
 
   compile(this);
   return this;

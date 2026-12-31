@@ -236,3 +236,49 @@ describe("tinylinkify/linkify-it", () => {
     expect(found[0]).toEqual(found[1]);
   });
 });
+
+describe("tinylinkify/linkify-it between fuzzy links", () => {
+  // `match` jumps to the next place a link can end, so these put each kind of
+  // character before, inside and after one, with prose around it.
+  const hosts = [
+    "a.com",
+    "a|b.com",
+    "a.com|b",
+    "a.COM:80/x?y",
+    "xn--a.xn--p1ai",
+    "a.рф",
+    "a.com_",
+    "a.com._",
+    "a.com.b",
+  ];
+  const edges = [
+    " ",
+    "\t",
+    "\u3000",
+    "",
+    ",",
+    "<",
+    ">",
+    "｜",
+    "|",
+    "中",
+    "😀",
+    "\udc00",
+    " \udc00",
+    "w \udc00",
+  ];
+  const texts = edges.flatMap((before) =>
+    edges.map((after) =>
+      hosts.map((host) => `some words${before}${host}${after}me@b.org then nothing`).join(" "),
+    ),
+  );
+
+  it("finds the links linkify-it does and leaves the same lastIndex", () => {
+    const [ours, theirs] = [LinkifyIt(), new Original()];
+    for (const text of texts) {
+      expect(ours.match(text), text).toEqual(theirs.match(text));
+      for (const name of ["link_no_ip_fuzzy_global", "email_fuzzy_global"])
+        expect(ours.re[name]!.lastIndex).toBe(theirs.re[name]!.lastIndex);
+    }
+  });
+});

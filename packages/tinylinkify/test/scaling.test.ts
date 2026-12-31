@@ -1,5 +1,6 @@
 // `match` takes time linear in the text when a link holds many schemas, each
-// of which linkify-it validates to the end of the link.
+// of which linkify-it validates to the end of the link, or when hosts run
+// together, which linkify-it reads again from each separator.
 import { describe, expect, it } from "vite-plus/test";
 import LinkifyIt from "../src/linkify-it/index.ts";
 
@@ -35,6 +36,8 @@ const SHAPES: [string, (n: number) => string][] = [
   ["URLs in a fuzzy link", (n) => `a.com/${",https://a.com/b".repeat(n)}`],
   ["protocol-relative URLs", (n) => "//example.com/a.png,".repeat(n)],
   ["an aliased schema", (n) => "git://example.com/a,".repeat(n)],
+  ["fuzzy links joined by pipes", (n) => `${"a.com|".repeat(n)} b.com`],
+  ["hosts that go on after a TLD", (n) => `${"=a.com.xn--".repeat(n)} b.com`],
   ["a schema with a regular expression", (n) => "id:abcdefgh,".repeat(n)],
 ];
 
