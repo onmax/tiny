@@ -23,7 +23,7 @@ Smaller, faster, dependency-free parsers and linkifiers you can drop in for the 
 | ------------------------------------- | ---------------- | -------------------------------------------: | -------------------------------------------------------------- |
 | [tinyaml](./packages/tinyaml)         | YAML             | [7.7 KiB](./packages/tinyaml#size-and-speed) | js-yaml 4 and 5, yaml 2, yamljs, @std/yaml                     |
 | [tinyjson5](./packages/tinyjson5)     | JSON5            |         [3.4 KiB](./packages/tinyjson5#size) | json5 2.2.3                                                    |
-| [tinyini](./packages/tinyini)         | INI              |           [1.3 KiB](./packages/tinyini#size) | ini 1.3.8, 2 to 4.0 and 4.1.3 to 7, @one-ini/wasm 0.1.1 to 0.2 |
+| [tinyini](./packages/tinyini)         | INI              |           [1.4 KiB](./packages/tinyini#size) | ini 1.3.8, 2 to 4.0 and 4.1.3 to 7, @one-ini/wasm 0.1.1 to 0.2 |
 | [tinylinkify](./packages/tinylinkify) | Links in text    |       [1.9 KiB](./packages/tinylinkify#size) | linkify-it 4 and 5                                             |
 
 Bundle sizes include every export of each package's root API, minified and gzipped. See [Size and speed](#size-and-speed) for the drop-in replacements.
@@ -85,7 +85,7 @@ Each package matches its original on that library's own tests and on tens of tho
 | jsonc-parser 3.3.1    | `tinyjson5/jsonc-parser`           |   6.6 → 5.7 KiB |  1.2× faster |           — |
 | comment-json 4.6.2    | `tinyjson5/comment-json`           | 35.3 → 18.2 KiB |  1.8× faster | 1.3× faster |
 | jju 1.4.0             | `tinyjson5/jju`                    |   9.6 → 9.5 KiB |  1.1× faster | 1.6× faster |
-| ini 7.0.0             | `tinyini/ini`                      |   1.6 → 1.5 KiB |  1.8× faster | 2.9× faster |
+| ini 7.0.0             | `tinyini/ini`                      |   1.6 → 1.6 KiB |  1.8× faster | 2.9× faster |
 | ini 2.0.0             | `tinyini/ini-v2`                   |   1.4 → 1.4 KiB |  1.6× faster | 1.6× faster |
 | ini 1.3.8             | `tinyini/ini-v1`                   |   1.4 → 1.4 KiB |  1.6× faster | 1.7× faster |
 | @one-ini/wasm 0.2.1   | `tinyini/one-ini`                  |  36.0 → 1.7 KiB | 12.4× faster |           — |

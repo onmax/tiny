@@ -27,8 +27,18 @@ export function unsafe(val: string): string {
   return unquote((val || "").trim()) as string;
 }
 
-// JSON.parse throws on most single-quoted values, like 'something', and
-// throwing is slow, so only try it when the text could be JSON.
+// JSON.parse throws on text that isn't JSON, and throwing is slow, so these two
+// rule most of it out first. They may let through text that JSON.parse rejects,
+// but never rule out text it accepts.
+
+/**
+ * A control character, a bare quote or a bad escape in text wrapped in double
+ * quotes, like "C:\Program Files". It repeats nothing, since a repetition
+ * overflows the regex stack on long text.
+ */
+export const notString: RegExp = /[\0-\x1f]|[^\\]("|\\([^"\\/bfnrtu]|u[g-z]))./;
+
+/** How JSON in a single-quoted value starts, unlike 'something'. */
 const json = /^[\t\n\r ]*[-\d"[{tfn]/;
 
 /** `unsafe` for a string; the result is anything JSON can hold. */
@@ -36,10 +46,7 @@ export function unquote(val: string): unknown {
   val = val.trim();
   const a = val[0];
   if ((a === '"' || a === "'") && val.at(-1) === a) {
-    if (a === "'") {
-      val = val.slice(1, -1);
-      if (!json.test(val)) return val;
-    }
+    if (a === "'" ? !json.test((val = val.slice(1, -1))) : notString.test(val)) return val;
     try {
       return JSON.parse(val);
     } catch {

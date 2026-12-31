@@ -7,12 +7,12 @@ Each entry as npm ships it in `dist/`, bundled with esbuild, minified ESM, then 
 
 | Entry                  | Minified  | Gzip      |
 | ---------------------- | --------- | --------- |
-| `tinyini`              | 2.49 KiB  | 1.32 KiB  |
-| `tinyini/ini`          | 3.15 KiB  | 1.53 KiB  |
+| `tinyini`              | 2.55 KiB  | 1.37 KiB  |
+| `tinyini/ini`          | 3.17 KiB  | 1.55 KiB  |
 | ini 7.0.0              | 3.46 KiB  | 1.64 KiB  |
-| `tinyini/ini-v2`       | 2.78 KiB  | 1.36 KiB  |
+| `tinyini/ini-v2`       | 2.81 KiB  | 1.38 KiB  |
 | ini 2.0.0              | 2.89 KiB  | 1.40 KiB  |
-| `tinyini/ini-v1`       | 2.75 KiB  | 1.37 KiB  |
+| `tinyini/ini-v1`       | 2.79 KiB  | 1.38 KiB  |
 | ini 1.3.8              | 2.89 KiB  | 1.42 KiB  |
 | `tinyini/one-ini`      | 3.38 KiB  | 1.68 KiB  |
 | @one-ini/wasm 0.2.1    | 91.68 KiB | 36.00 KiB |

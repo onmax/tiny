@@ -18,6 +18,38 @@ describe.each(ENGINES)("tinyini/%s against its original", (name) => {
     expect(toString).toHaveBeenCalledOnce();
   });
 
+  it("reads quoted values that aren't JSON without having JSON.parse throw", async () => {
+    const { ours, theirs } = await engine(name);
+    const invalid = [
+      String.raw`"C:\Program Files\x"`,
+      String.raw`"C:\users"`,
+      String.raw`"a" or "b"`,
+      `"a\tb"`,
+    ];
+    const valid = [
+      String.raw`"C:\\x \"y\" \u0041"`,
+      String.raw`"\\"`,
+      `""`,
+      `' -1.5e+3 '`,
+      `'null'`,
+      `'{ "a": [ 1 ] }'`,
+    ];
+    const text = [...invalid, ...valid].map((value, i) => `k${i} = ${value}`).join("\n");
+    const expected = theirs.parse(text);
+    const parse = vi.spyOn(JSON, "parse");
+    const value = ours.parse(text);
+    const results = parse.mock.results.map(({ type }) => type);
+    parse.mockRestore();
+    expect(value).toEqual(expected);
+    expect(results).toEqual(valid.map(() => "return"));
+  });
+
+  it("reads quoted values of 32 MB", async () => {
+    const { ours } = await engine(name);
+    for (const unit of ["a", "\\\\", "\\n"])
+      expect(ours.unsafe(`"${unit.repeat(32e6 / unit.length)}"`)).toHaveLength(32e6 / unit.length);
+  });
+
   it("parses mutated inputs as the original does, throws included", () => {
     expect(run("scripts/fuzz.ts", "10000", "1", name)).toMatch(
       / calls \(\d+ throw in .+\): 0 differences$/m,

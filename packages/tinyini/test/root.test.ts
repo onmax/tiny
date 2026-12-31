@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { parse, stringify } from "../src/index.ts";
 
 describe("parse", () => {
@@ -43,6 +43,29 @@ k = v
       c: "null",
       d: '"x',
     });
+  });
+
+  it("keeps text in double quotes that isn't JSON without having JSON.parse throw", () => {
+    const parseJson = vi.spyOn(JSON, "parse");
+    const value = parse(
+      [
+        'a = "C:\\Program Files\\x"',
+        'b = "x" or "y"',
+        '"C:\\q" = 1',
+        'c = "C:\\\\x"',
+        '["C:\\p"]',
+      ].join("\n"),
+    );
+    const results = parseJson.mock.results.map(({ type }) => type);
+    parseJson.mockRestore();
+    expect(value).toEqual({
+      a: '"C:\\Program Files\\x"',
+      b: '"x" or "y"',
+      '"C:\\q"': "1",
+      c: "C:\\x",
+      '"C:\\p"': {},
+    });
+    expect(results).toEqual(["return"]);
   });
 
   it("takes keys as written, or as JSON strings in double quotes", () => {

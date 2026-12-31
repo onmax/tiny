@@ -4,10 +4,13 @@
 // scripts/root-spec.ts states the same rules as plainly as it can, and
 // scripts/root-fuzz.ts checks this file against it.
 
+import { notString } from "./core/escape.ts";
+
 type Section = Record<string, any>;
 
-/** The string a JSON string literal holds, or undefined if `text` isn't one. */
+/** The string that text in double quotes holds as JSON, or undefined if it isn't JSON. */
 const json = (text: string): string | undefined => {
+  if (notString.test(text)) return undefined;
   try {
     const value: unknown = JSON.parse(text);
     if (typeof value === "string") return value;
