@@ -115,7 +115,7 @@ export interface Engine {
    */
   anchor?: ((name: string, depth: number, value?: unknown, starts?: boolean) => void) | undefined;
   /** In yaml mode, record the pair and decide whether to visit its sources. */
-  startMerge?: ((map: object, value: unknown) => boolean) | undefined;
+  startMerge?: ((map: Record<string, unknown>, value: unknown) => boolean) | undefined;
   /**
    * What a `<<` merges the keys of in place of `source`, read only in `js5`
    * and `yaml` mode, called on each source of the `<<` in `map` whose value

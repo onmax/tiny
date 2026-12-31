@@ -298,9 +298,11 @@ function aliasCounter(
             open.depth = -1;
             open = open.parent;
           } else {
+            // SAFETY: starts marks a collection, so a non-array value is a mapping.
+            const mapping = starts && !Array.isArray(value) ? (value as object) : undefined;
             const anchor: Anchor = {
               seen: 1,
-              mapping: starts && !Array.isArray(value) ? (value as object) : undefined,
+              mapping,
               count: 1,
               weight: 0,
               leaf: !starts,
