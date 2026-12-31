@@ -91,6 +91,11 @@ describe("jju", () => {
     ["values that get longer and shorter", "[[1, 2], 3, {a: 1}, 4]", [1, [2, 3], 4, { b: 5 }, 6]],
     ["repeated keys", "{a: 1, b: 2, a: 3, c: 4}", { a: 5, b: 2, c: 6 }],
     [
+      "a repeated key after a longer replacement",
+      "{a:1,b:{x:1,x:2},c:3}",
+      { a: [1], b: { x: 4 }, c: [3] },
+    ],
+    [
       "a repeated key with another's child between",
       "{a: {}, b: {y: 5}, a: {y: 3}}",
       { a: { y: 4 }, b: { y: 5 } },
@@ -128,6 +133,16 @@ describe("jju", () => {
         const object = (value: number) =>
           Object.fromEntries(Array.from({ length: n }, (_, i) => [`k${i}`, value]));
         const [text, value] = [JSON.stringify(object(1), null, 2), object(2)];
+        return () => ours.update(text, value);
+      },
+    ],
+    [
+      "replacing every scalar with an array",
+      500,
+      (n: number) => {
+        const object = (value: number | number[]) =>
+          Object.fromEntries(Array.from({ length: n }, (_, i) => [`k${i}`, value]));
+        const [text, value] = [JSON.stringify(object(1), null, 2), object([1])];
         return () => ours.update(text, value);
       },
     ],
