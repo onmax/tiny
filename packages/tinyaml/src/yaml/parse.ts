@@ -447,6 +447,7 @@ function engine(options: ParseOptions, version: unknown, raw: ParseOptions): Eng
   let keyAnchors: string[] = [];
   // Where each `<<` that merges as a key ended, but was read as a value.
   const merges: number[] = [];
+  const keyTexts = new Set<string>();
   const [count, check, reads, drop] = aliasCounter(limit);
   const unmergeable = () =>
     later.push([new Error(MESSAGES[E.MERGE_SOURCE]), at(), reads(), merging]);
@@ -702,7 +703,7 @@ function engine(options: ParseOptions, version: unknown, raw: ParseOptions): Eng
       }
       // Writing it out expands its aliases.
       counted();
-      const text = stringifyKey(key);
+      const text = stringifyKey(key, keyTexts);
       if (!keyWarned) {
         let json = JSON.stringify(text);
         if (json.length > 40) json = `${json.slice(0, 36)}..."`;

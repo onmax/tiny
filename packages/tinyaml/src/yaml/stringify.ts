@@ -59,10 +59,12 @@ export interface StringifyOptions {
 
 type StringType = "BLOCK_FOLDED" | "BLOCK_LITERAL" | "PLAIN" | "QUOTE_DOUBLE" | "QUOTE_SINGLE";
 
-// A scalar has `value`, an alias `source`, a collection `seq` or `map`.
+// A scalar has `value`, an alias `source`, a collection `seq` or `map`, and a
+// key that `stringifyKey` wrote `text`.
 // Like yaml's nodes, it converts to a string for `a.key < b.key` comparisons.
 class Node {
   declare source?: string;
+  declare text?: string;
   declare value?: unknown;
   declare seq?: Node[];
   declare map?: Pair[];
@@ -123,6 +125,8 @@ interface Builder {
   /** Each object written so far, unless repeated ones aren't aliased. */
   sources: Map<object, Node> | undefined;
   aliases: number;
+  /** The collection keys `stringifyKey` wrote. */
+  texts?: Set<string>;
 }
 
 function createNode(value: any, b: Builder): Node {
@@ -166,7 +170,10 @@ function createNode(value: any, b: Builder): Node {
         const item = typeof b.replacer === "function" ? b.replacer.call(value, key, entry) : entry;
         if (typeof b.replacer === "object" && !b.replacer.has(key)) continue;
         if (item !== undefined || b.keepUndefined)
-          node.map.push({ key: createNode(key, b), value: createNode(item, b) });
+          node.map.push({
+            key: b.texts?.has(key) ? new Node({ text: key }) : createNode(key, b),
+            value: createNode(item, b),
+          });
       }
       if (b.sort) node.map.sort(b.sort);
     }
@@ -238,6 +245,7 @@ function checkAnchor(anchor: string): void {
 }
 
 function write(node: Node, ctx: Context): string {
+  if (node.text) return node.text.replaceAll("\n", `\n${ctx.indent}`);
   if (node.source !== undefined) {
     const src = `*${node.source}`;
     checkAnchor(node.source);
@@ -652,13 +660,19 @@ function consumeMoreIndentedLines(text: string, i: number, indent: number): numb
   return end;
 }
 
-/** A collection key as yaml writes it into a JS object: in flow style. */
-export function stringifyKey(key: object): string {
+/**
+ * A collection key as yaml writes it into a JS object: in flow style. `texts`
+ * holds those written before. One inside this key stays a collection, as
+ * quoting it again at each level would double its escapes.
+ */
+export function stringifyKey(key: object, texts: Set<string>): string {
   if (key instanceof Date || key instanceof Uint8Array) return String(key);
-  const node = createNode(key, builder({}, []));
+  const node = createNode(key, { ...builder({}, []), texts });
   const ctx = context({}, schemas.core!);
   ctx.inFlow = true;
-  return isCollection(node) ? collection(node, ctx) : write(node, ctx);
+  const text = isCollection(node) ? collection(node, ctx) : write(node, ctx);
+  texts.add(text);
+  return text;
 }
 
 /**

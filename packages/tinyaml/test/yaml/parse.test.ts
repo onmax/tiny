@@ -480,6 +480,20 @@ describe("parse", () => {
     expect(warned()[0]).toMatch(/^Keys with collection values will be stringified/);
   });
 
+  it("writes collection keys inside others as yaml does", () => {
+    warnings();
+    for (const input of [
+      "? {[a, b]: c}\n: d\n",
+      "? [{[x]: y}]\n: z\n",
+      "{{{a: 1}: 1}: 1}",
+      "{{{{a: 1}: 1}: 1}: 1}",
+    ])
+      expect(parse(input), input).toEqual(yaml.parse(input));
+    // Quoting each key in the next made this one's text 2 ** 200 long.
+    const [key] = Object.keys(parse(`${"? ".repeat(200)}a`));
+    expect(key!.length).toBeLessThan(1e6);
+  });
+
   it("tells scalar keys apart by their values before they become strings", () => {
     warnings();
     for (const input of [
