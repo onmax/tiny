@@ -459,6 +459,7 @@ function doubleQuoted(value: string, ctx: Context): string {
     const after = json[offset + escape.length];
     const last = after === '"';
     const count = run.length / 2 - Number(last);
+    if (count) ctx.budget?.add(indent.length);
     return (
       prefix +
       (count ? "\n".repeat(count + 1) + indent + (after === " " ? "\\" : "") : "") +
@@ -466,6 +467,16 @@ function doubleQuoted(value: string, ctx: Context): string {
     );
   });
   return implicitKey ? str : fold(str, indent, FOLD_QUOTED, ctx);
+}
+
+// Reserve indentation before expanding line breaks. The enclosing collection
+// charges the rest of the scalar once its final length is known.
+function indentLines(value: string, indent: string, ctx: Context): string {
+  if (ctx.budget) {
+    const breaks = /\n+/g;
+    while (breaks.test(value)) ctx.budget.add(indent.length);
+  }
+  return value.replace(/\n+/g, `$&\n${indent}`);
 }
 
 function singleQuoted(value: string, ctx: Context): string {
@@ -476,7 +487,7 @@ function singleQuoted(value: string, ctx: Context): string {
   )
     return doubleQuoted(value, ctx);
   const indent = indentOf(value, ctx);
-  const res = `'${value.replace(/'/g, "''").replace(/\n+/g, `$&\n${indent}`)}'`;
+  const res = `'${indentLines(value.replace(/'/g, "''"), indent, ctx)}'`;
   return ctx.implicitKey ? res : fold(res, indent, FOLD_FLOW, ctx);
 }
 
@@ -563,7 +574,7 @@ function plainString(value: string, ctx: Context): string {
     if (indent === "") return blockString(value, ctx, true);
     if (implicitKey && indent === indentStep) return quoted(value, ctx);
   }
-  const str = multiline ? value.replace(/\n+/g, `$&\n${indent}`) : value;
+  const str = multiline ? indentLines(value, indent, ctx) : value;
   // Strings that would be read back as something else, like `true` or `42`.
   const test = (t: Tag) => t.default && t.tag !== STR && t.test?.test(str);
   if (ctx.tags.some(test) || ctx.compat?.some(test)) return quoted(value, ctx);
@@ -660,6 +671,7 @@ function fold(text: string, indent: string, mode: number, ctx: Context, literal?
   }
   if (overflow && literal) return "";
   if (folds.length === 0) return text;
+  ctx.budget?.add(folds.length * indent.length);
   let res = text.slice(0, folds[0]);
   for (let i = 0; i < folds.length; ++i) {
     const fold = folds[i]!;

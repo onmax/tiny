@@ -542,6 +542,19 @@ describe("parse", () => {
     expect(copied).toBe(text.length);
   });
 
+  it("reserves scalar indentation before expanding multiline keys", () => {
+    for (const prefix of ["a", "#", "\0"]) {
+      let key: unknown = prefix + "\na".repeat(1000);
+      for (let i = 0; i < 100; i++) key = [key];
+      const stop = new Error("budget exhausted");
+      expect(() =>
+        stringifyKey(key, (length) => {
+          if (length === 400) throw stop;
+        }),
+      ).toThrow(stop);
+    }
+  });
+
   it("tells scalar keys apart by their values before they become strings", () => {
     warnings();
     for (const input of [
