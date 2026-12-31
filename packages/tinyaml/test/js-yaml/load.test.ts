@@ -401,6 +401,20 @@ folded: >
       "%FOO\r\n---\r\na: 1\r\n",
       "\uFEFF%FOO\r\n---\r\na: ]\r\n",
       "a\r\n...\r\n\uFEFFb: ]\r\n",
+      // Many warnings, whose snippets cross into two-digit line numbers.
+      ...["\n", "\r\n", "\r"].flatMap((eol) =>
+        ["", "\uFEFF"].flatMap((bom) =>
+          ["", "]", "x: 1"].map(
+            (end) =>
+              bom +
+              Array.from({ length: 30 }, (_, i) => `k${i}: [${eol}  "a \t${eol}  b"${eol}]`).join(
+                eol,
+              ) +
+              eol +
+              end,
+          ),
+        ),
+      ),
     ])
       expect(marks(ours, input), JSON.stringify(input)).toEqual(marks(theirs, input));
     // At the end of input, past any line break js-yaml 4 adds. Before that,
@@ -423,7 +437,14 @@ folded: >
         return { message, mark };
       }
     };
-    for (const input of ["foo\0bar", "foo\0bar\n", "a\nfoo\0bar\nbaz\n", "a\r\nb\0c\r\n", "\0"])
+    for (const input of [
+      "foo\0bar",
+      "foo\0bar\n",
+      "a\nfoo\0bar\nbaz\n",
+      "a\r\nb\0c\r\n",
+      "\0",
+      `${"a: 1\r\n".repeat(20)}b\0`,
+    ])
       expect(error(load, input), JSON.stringify(input)).toEqual(error(jsYaml.load, input));
     expect(error(load, "foo\0bar")!.mark).toMatchObject({ buffer: "foo\0bar", line: 0 });
   });

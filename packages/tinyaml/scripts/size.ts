@@ -37,7 +37,7 @@ const entries: [string, string][] = [
 // one on purpose, and say why in the commit.
 const BUDGET: Record<string, number> = {
   tinyaml: 8120,
-  "tinyaml/js-yaml": 12135,
+  "tinyaml/js-yaml": 12335,
   "tinyaml/js-yaml-v5": 16695,
   "tinyaml/yaml": 17560,
   "tinyaml/yamljs": 8435,

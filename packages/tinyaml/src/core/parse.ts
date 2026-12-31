@@ -296,12 +296,12 @@ function frame(at: number, level = depth + 1): void {
 // %TAG handles of the current document, to their prefixes, none of them empty.
 let handles = new Map<string, string>();
 
-// std and yaml warn as they read, in linear time, so they may mark many
+// Entries that warn do as they read, in linear time, so they may mark many
 // places in one input, mostly in order: the input the parser reads, the copy
 // marks point into and what counts the lines in it, and where `original` got
 // to in it, each to read on from. The parser forgets them once it's done, and
 // a document parsed inside another gives the outer one's back.
-// js-yaml 4 scans from the start for each warning's snippet.
+// js-yaml 4 maps its marks itself, in ../js-yaml/load.ts.
 let marked: [string, string, ReturnType<typeof countLines>] | undefined;
 let mapped: [input: string, buffer: string, i: number, dropped: number] | undefined;
 
@@ -332,11 +332,11 @@ function mark(exact?: boolean): Mark {
   // js-yaml 4 reads a copy that ends in a line break, and mostly reports
   // problems at the end of input after that break.
   let buffer = src.endsWith("\n") ? src : `${src}\n`;
-  if (repeats || yaml)
+  if (warns)
     buffer = (marked = marked?.[0] === src ? marked : [src, buffer, countLines(buffer)])[1];
   const at = pos < len || exact || !lenient ? pos : lines ? len : buffer.length;
   let line = 0;
-  if (repeats || yaml) line = marked![2](at);
+  if (warns) line = marked![2](at);
   else {
     // A single mark only needs the number of breaks, not a copy of every line.
     for (let i = buffer.indexOf("\n"); i !== -1 && i < at; i = buffer.indexOf("\n", i + 1)) line++;
@@ -345,7 +345,7 @@ function mark(exact?: boolean): Mark {
     buffer,
     position: at,
     line,
-    column: at - (repeats || yaml ? marked![2](at, true) : buffer.lastIndexOf("\n", at - 1) + 1),
+    column: at - (warns ? marked![2](at, true) : buffer.lastIndexOf("\n", at - 1) + 1),
   };
 }
 
@@ -785,7 +785,7 @@ export function parse(input: string, use: Engine): unknown[] {
   } finally {
     // prettier-ignore
     [src, pos, lineStart, len, anchors, plain, tabbed, crossed, emptyKey, pendingAnchor, depth, brink, tabs, maxDepth, lastTag, keyAt, engine, implicit, mergeKeys, explicitAt, handles] = outer;
-    if (repeats || yaml) [marked, mapped] = outerMarks;
+    if (warns) [marked, mapped] = outerMarks;
     restore?.();
     if (js5) {
       dropped = outerDropped;
@@ -1265,7 +1265,9 @@ function setKey(
     if (!keys) overridable.set(map, (keys = new Set()));
     // yaml's collection tags still see a `<<` that merges nothing.
     if (yaml && !sources.length) engine.merge?.(MERGE, anchors, map, value);
-    for (let source of sources) {
+    // Merging a mapping again adds nothing, and std and yamljs have no cap
+    // that would count it.
+    for (let source of repeats || first ? new Set(sources) : sources) {
       if ((js5 || yaml) && engine.merge) source = engine.merge(source, anchors, map, value);
       if (typeof source !== "object" || source === null || (!lenient && Array.isArray(source)))
         fail(E.MERGE_SOURCE);
@@ -1663,7 +1665,9 @@ function parseQuoted(indent: number): string {
       fail(E.CONTROL_CHAR);
     }
     if (ch === LF) {
-      out += src.slice(start, pos).replace(/[ \t]+$/, "");
+      let end = pos;
+      while (end > start && (src[end - 1] === " " || src[end - 1] === "\t")) end--;
+      out += src.slice(start, end);
       out += quotedBreaks(kind, indent);
       start = pos;
       continue;

@@ -1,7 +1,7 @@
 // js-yaml 4's `load` and `loadAll` on the shared parser: values resolve
 // through a Schema's types, and errors carry js-yaml's mark and snippet.
 import { NULL_BYTE } from "../core/codes.ts";
-import { fail, original, parse, sanitize, type Engine, type Mark } from "../core/parse.ts";
+import { fail, parse, sanitize, type Engine, type Mark } from "../core/parse.ts";
 import { snippet, YAMLException } from "./error.ts";
 import { MESSAGES } from "./messages.ts";
 import type { Schema } from "./schema.ts";
@@ -38,18 +38,40 @@ function engine(input: string, options: LoadOptions): Engine {
     typeof options.maxTotalMergeKeys === "number" ? options.maxTotalMergeKeys : 10000;
   const { compiledImplicit, compiledTypeMap } = schema || DEFAULT_SCHEMA;
   const builtinsOnly = builtin(compiledImplicit);
+  // Warnings may mark many places, mostly in order: where the last mark is in
+  // the parser's copy, which has \n line breaks, and in the input, and where
+  // each line up to it starts there.
+  let clean: string | undefined;
+  let copied = 0;
+  let position = 0;
+  let starts = [0];
   const exception = (reason: string, mark: Mark, code?: number) => {
-    const buffer = sanitize(input);
-    mark = { ...mark, buffer, position: original(buffer, mark) };
+    const buffer = (clean ??= sanitize(input));
+    if (mark.position < copied) {
+      copied = position = 0;
+      starts = [0];
+    }
+    for (; copied < mark.position; copied++) {
+      const ch = buffer[position++];
+      if (ch === "\r" && buffer[position] === "\n") position++;
+      if (ch === "\n" || ch === "\r") starts.push(position);
+    }
+    mark = { ...mark, buffer, position };
     // js-yaml 4 looks for a null byte before it reads a line, so at line 0,
     // and before it appends the terminator its buffer leaves off, so that
     // buffer loses its last character instead.
     if (code === NULL_BYTE)
-      mark = { ...mark, buffer: buffer.slice(0, -1), line: 0, column: mark.position };
+      mark = { ...mark, buffer: buffer.slice(0, -1), line: 0, column: position };
+    // The snippet shows three lines before the mark's.
+    const skipped = Math.max(0, starts.length - 4);
+    const from = starts[skipped]!;
     return new YAMLException(reason, {
       name: (filename || null)!,
       ...mark,
-      snippet: snippet(mark)!,
+      snippet: snippet(
+        { ...mark, buffer: mark.buffer.slice(from), position: position - from },
+        skipped,
+      )!,
     });
   };
   const self: Engine = {
