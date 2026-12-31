@@ -208,6 +208,7 @@ const short = (tag: string) =>
 // them once they're read.
 interface Anchor {
   seen: number;
+  minimum?: number;
   mapping: object | undefined;
   count: number;
   weight: number;
@@ -251,10 +252,10 @@ function aliasCounter(
     Array.isArray(value)
       ? value.some(hasLeaf)
       : Object.getPrototypeOf(value) !== Object.prototype || Object.keys(value).length > 0;
-  const weigh = (anchor: Anchor): number =>
+  const weigh = (anchor: Anchor, lower = false): number =>
     anchor.aliases.reduce(
-      (most, [a]) => Math.max(most, a.count * a.weight),
-      anchor.kids.reduce((most, a) => Math.max(most, weigh(a)), +anchor.leaf),
+      (most, [a]) => Math.max(most, lower ? (a.minimum ?? 0) : a.count * a.weight),
+      anchor.kids.reduce((most, a) => Math.max(most, weigh(a, lower)), +anchor.leaf),
     );
   const check = (upTo = read.length, closed?: boolean) => {
     while (!why && done < upTo) {
@@ -274,11 +275,11 @@ function aliasCounter(
     if (closed) {
       while (!exceeded && seen < upTo) {
         const [a] = read[seen++]!;
-        if (
-          ++a.seen > max &&
-          (a.leaf || (a.depth >= 0 && a.mapping && Object.keys(a.mapping).length))
-        )
-          exceeded = true;
+        // A sequence can contain only aliases. Use the minimum weights
+        // established by earlier reads without advancing the ordered check.
+        if (a.depth < 0) a.minimum ??= weigh(a, true);
+        else if (a.mapping && !a.minimum && Object.keys(a.mapping).length) a.minimum = 1;
+        if (++a.seen > max && a.minimum) exceeded = true;
       }
       if (exceeded) return excessive;
     }
@@ -356,12 +357,10 @@ function entries(
 // copy from then on. A node anchored after the mapping opened and before it
 // closed is in it; one anchored outside it is an alias. `note` hears of each
 // alias in it, and of each anchored node it copies, and `reject` of each
-// source that isn't a mapping, which then merges nothing. Nor does one `over`
-// the alias limit, which the end of the input reports.
+// source that isn't a mapping, which then merges nothing.
 function merger(
   note: (value: object, copy?: object) => void,
   reject: () => void,
-  over: () => boolean,
 ): [NonNullable<Engine["anchor"]>, NonNullable<Engine["merge"]>, WeakSet<object>] {
   // When each anchored node opened and closed, and its anchor, which names
   // the node's latest copy.
@@ -388,7 +387,6 @@ function merger(
         reject();
         return {};
       }
-      if (over()) return {};
       const [from, to] = nodes.get(source as object) ?? [];
       if (from === undefined && !written.has(source as object)) return source;
       const copies = new Map<object, any>();
@@ -460,11 +458,9 @@ function engine(options: ParseOptions, version: unknown, raw: ParseOptions): Eng
       counts.push([u, at()]);
     }
   };
-  // Whether a mapping has `written` pairs yet, the last one that merges, and
-  // how many sources of its `<<` are left to merge.
+  // Whether a mapping has `written` pairs yet, and the last one that merges.
   let specials = false;
   let merging: object | undefined;
-  let left = 0;
   // A mapping's `written` pairs, which start as its entries so far.
   const pairsOf = (map: object): Written[] => {
     let pairs = written.get(map);
@@ -492,15 +488,11 @@ function engine(options: ParseOptions, version: unknown, raw: ParseOptions): Eng
   const unmergeable = () =>
     later.push([new Error(MESSAGES[E.MERGE_SOURCE]), at(), reads(), merging]);
   const over = () => !pendingTags.size && !!check(undefined, true);
-  const [track, merge, scalars] = merger(
-    (value, copy) => {
-      const u = used.get(value);
-      if (!copy) use(u);
-      else if (u) used.set(copy, Object.assign(u, [copy, 1]));
-    },
-    unmergeable,
-    over,
-  );
+  const [track, merge, scalars] = merger((value, copy) => {
+    const u = used.get(value);
+    if (!copy) use(u);
+    else if (u) used.set(copy, Object.assign(u, [copy, 1]));
+  }, unmergeable);
   // yaml reports a tag's error on the tag, or on a plain scalar without one.
   const resolve = (type: Tag, input: unknown, span?: Span): unknown => {
     const onError = (message: string) =>
@@ -600,19 +592,16 @@ function engine(options: ParseOptions, version: unknown, raw: ParseOptions): Eng
       count?.(name, depth, value, starts);
       track(name, depth, value, starts);
     },
-    merge(source, anchors, map, value) {
+    startMerge(map, value) {
       bare = false;
-      if (!left--) {
-        // Keep the pair for tag validation without walking a rejected
-        // source again when toNode converts the surrounding collection.
-        pairsOf(map).push([MERGE, over() && value ? {} : value, "<<"]);
-        left = ((Array.isArray(value) && value.length) || 1) - 1;
-      }
       merging = map;
-      // A `<<` of an empty sequence merges nothing.
-      if (Array.isArray(value) && !value.length) return;
-      return merge(source, anchors, map, value);
+      // Preserve the pair for tag validation, but skip both conversion
+      // and iteration of a sequence once the alias error is inevitable.
+      const skip = over();
+      pairsOf(map).push([MERGE, skip && value ? {} : value, "<<"]);
+      return !skip;
     },
+    merge,
     // yaml reads on to the end of the second document, and then rejects
     // the source. To be silent, it converts the first and reads none after,
     // not even directives that end the input, which start no document.

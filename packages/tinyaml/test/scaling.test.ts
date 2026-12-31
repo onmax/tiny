@@ -109,6 +109,18 @@ const SHAPES: [string, (n: number) => string, (string[] | Record<string, Read>)?
     ["tinyaml/yaml"],
     2_000,
   ],
+  ...[true, false].map((indirect): (typeof SHAPES)[number] => [
+    indirect
+      ? "merging aliases through a sequence after a recursive alias"
+      : "merging a rejected sequence repeatedly",
+    (n) => {
+      const sources = indirect
+        ? `&root\nself: *root\na: &a {${Array.from({ length: n }, (_, i) => `k${i}: 1`).join(", ")}}\nsources: &s [*a]`
+        : `sources: &s [${"{k: 1}, ".repeat(n)}]`;
+      return `${sources}\nb:\n${"  - <<: *s\n".repeat(n)}`;
+    },
+    { "tinyaml/yaml": (text) => yaml.parse(text, { merge: true, maxAliasCount: 2 }) },
+  ]),
   ...[
     { suffix: "", prefix: "", item: "<<: *a" },
     { suffix: " after a recursive alias", prefix: "&root\nself: *root\n", item: "<<: *a" },

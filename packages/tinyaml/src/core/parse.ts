@@ -114,11 +114,12 @@ export interface Engine {
    * anchor it hasn't read.
    */
   anchor?: ((name: string, depth: number, value?: unknown, starts?: boolean) => void) | undefined;
+  /** In yaml mode, record the pair and decide whether to visit its sources. */
+  startMerge?: ((map: object, value: unknown) => boolean) | undefined;
   /**
    * What a `<<` merges the keys of in place of `source`, read only in `js5`
    * and `yaml` mode, called on each source of the `<<` in `map` whose value
-   * is `value`. `anchors` are the current document's. In `yaml` mode, a `<<`
-   * without sources calls it once, its return ignored.
+   * is `value`. `anchors` are the current document's.
    */
   merge?:
     | ((source: unknown, anchors: Map<string, unknown>, map: object, value: unknown) => unknown)
@@ -1288,8 +1289,7 @@ function setKey(
     if ((js5 || mergeSize) && sources.length > 100) fail(E.MERGE_SIZE);
     let keys = overridable.get(map);
     if (!keys) overridable.set(map, (keys = new Set()));
-    // yaml's collection tags still see a `<<` that merges nothing.
-    if (yaml && !sources.length) engine.merge?.(MERGE, anchors, map, value);
+    if (yaml && engine.startMerge?.(map, value) === false) return map;
     // Merging a mapping again adds nothing, and std and yamljs have no cap
     // that would count it.
     for (let source of repeats || first ? new Set(sources) : sources) {
