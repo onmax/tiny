@@ -30,6 +30,8 @@ function write(value: any, replacer: any, space: any): string | undefined {
   const stack: object[] = [];
   let indent = "";
   let propertyList: string[] | undefined;
+  // Where each name in a long list is, unless every object inherits one.
+  let order: Map<string, number> | undefined;
   let replacerFunc: Replacer | undefined;
   let gap = "";
   let quote: unknown;
@@ -45,15 +47,17 @@ function write(value: any, replacer: any, space: any): string | undefined {
   if (typeof replacer === "function") {
     replacerFunc = replacer as Replacer;
   } else if (Array.isArray(replacer)) {
-    const keys = new Set<string>();
+    const keys = new Map<string, number>();
     const add = (v: unknown) => {
       if (
         typeof v === "string" ||
         typeof v === "number" ||
         v instanceof String ||
         v instanceof Number
-      )
-        keys.add(String(v));
+      ) {
+        const key = String(v);
+        if (!keys.has(key)) keys.set(key, keys.size);
+      }
     };
     // JSON.stringify reads a replacer list by index, up to the length it
     // had, converting each item before it reads the next. json5 2 iterates it.
@@ -61,7 +65,8 @@ function write(value: any, replacer: any, space: any): string | undefined {
       for (let i = 0, length = Math.trunc(replacer.length); i < length; i++) add(replacer[i]);
     else if (v1) babelForOf(replacer, add);
     else for (const v of replacer as unknown[]) add(v);
-    propertyList = [...keys];
+    propertyList = [...keys.keys()];
+    if (keys.size > 500 && !propertyList.some((key) => key in Object.prototype)) order = keys;
   }
 
   if (space instanceof Number) space = Number(space);
@@ -117,7 +122,17 @@ function write(value: any, replacer: any, space: any): string | undefined {
     const stepback = indent;
     indent += gap;
     let out = "";
-    for (const key of propertyList ?? Object.keys(value)) {
+    let keys = propertyList ?? Object.keys(value);
+    // Reading a long list's every name from every object is slow, so a plain
+    // object with fewer names gives the ones it has, in the list's order.
+    if (order && [Object.prototype, null].includes(Object.getPrototypeOf(value))) {
+      const names = Object.getOwnPropertyNames(value);
+      if (names.length < order.size)
+        keys = names
+          .filter((key) => order!.has(key))
+          .sort((a, b) => order!.get(a)! - order!.get(b)!);
+    }
+    for (const key of keys) {
       const property = serializeProperty(key, value);
       if (property === undefined) continue;
       const member = serializeKey(key, quote) + (gap === "" ? ":" : ": ") + property;
