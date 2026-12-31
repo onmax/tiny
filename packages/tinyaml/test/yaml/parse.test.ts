@@ -1,6 +1,7 @@
 import * as yaml from "yaml";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import YAML, { parse, YAMLError, YAMLParseError, YAMLWarning } from "../../src/yaml/index.ts";
+import { stringifyKey } from "../../src/yaml/stringify.ts";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -527,6 +528,19 @@ describe("parse", () => {
     // One key that nests only values copies no other.
     const wide = `? ${"[".repeat(400)}a${"]".repeat(400)}\n: 1\n`;
     expect(code(wide)).toBeUndefined();
+  });
+
+  it("charges indentation for each multiline key inside nested sequences", () => {
+    warnings();
+    const maps = parse(`- {[${"a,".repeat(40)}]: 1}\n`.repeat(2));
+    let key: unknown = maps;
+    for (let i = 0; i < 20; i++) key = [key];
+    let copied = 0;
+    stringifyKey(key, (length) => {
+      copied += length;
+    });
+    // Both keys have 41 line breaks indented by at least 80 spaces.
+    expect(copied).toBeGreaterThan(2 * 41 * 80);
   });
 
   it("tells scalar keys apart by their values before they become strings", () => {

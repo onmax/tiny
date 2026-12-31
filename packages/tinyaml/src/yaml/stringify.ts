@@ -86,6 +86,7 @@ export interface Pair {
 }
 
 interface Context {
+  copied?: (length: number) => void;
   anchors: Set<string>;
   indent: string;
   indentStep: string;
@@ -126,8 +127,7 @@ interface Builder {
   /** Each object written so far, unless repeated ones aren't aliased. */
   sources: Map<object, Node> | undefined;
   aliases: number;
-  /** In a key, takes the length of each collection key copied into it. */
-  copied?: (length: number) => void;
+  inKey?: boolean;
 }
 
 function createNode(value: any, b: Builder): Node {
@@ -168,11 +168,10 @@ function createNode(value: any, b: Builder): Node {
       node.map = [];
       // The JS object may have collapsed a collection key and a scalar
       // with the same spelling. Keep both pairs in their original order.
-      const pairs = b.copied && written.get(value);
+      const pairs = b.inKey && written.get(value);
       if (pairs && pairs.some(([k]) => k === Object(k))) {
         for (const [k, item, name] of pairs) {
           const text = k === Object(k) && !(k instanceof Date || k instanceof Uint8Array);
-          if (text) b.copied!(name.length);
           node.map.push({
             key: text ? new Node({ text: name }) : createNode(name, b),
             value: createNode(item, b),
@@ -260,7 +259,14 @@ function checkAnchor(anchor: string): void {
 }
 
 function write(node: Node, ctx: Context): string {
-  if (node.text) return node.text.replaceAll("\n", `\n${ctx.indent}`);
+  if (node.text) {
+    // Charge the formatted copy before replaceAll allocates its indentation.
+    let length = node.text.length;
+    for (let i = node.text.indexOf("\n"); i !== -1; i = node.text.indexOf("\n", i + 1))
+      length += ctx.indent.length;
+    ctx.copied!(length);
+    return node.text.replaceAll("\n", `\n${ctx.indent}`);
+  }
   if (node.source !== undefined) {
     const src = `*${node.source}`;
     checkAnchor(node.source);
@@ -683,8 +689,9 @@ function consumeMoreIndentedLines(text: string, i: number, indent: number): numb
  */
 export function stringifyKey(key: unknown, copied: (length: number) => void): string {
   if (key instanceof Date || key instanceof Uint8Array) return String(key);
-  const node = createNode(key, { ...builder({}, []), copied });
+  const node = createNode(key, { ...builder({}, []), inKey: true });
   const ctx = context({}, schemas.core!);
+  ctx.copied = copied;
   ctx.inFlow = true;
   return isCollection(node) ? collection(node, ctx) : write(node, ctx);
 }
