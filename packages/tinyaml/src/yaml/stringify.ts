@@ -665,7 +665,7 @@ function consumeMoreIndentedLines(text: string, i: number, indent: number): numb
  * holds those written before. One inside this key stays a collection, as
  * quoting it again at each level would double its escapes.
  */
-export function stringifyKey(key: object, texts: Set<string>): string {
+export function stringifyKey(key: unknown, texts: Set<string>): string {
   if (key instanceof Date || key instanceof Uint8Array) return String(key);
   const node = createNode(key, { ...builder({}, []), texts });
   const ctx = context({}, schemas.core!);
