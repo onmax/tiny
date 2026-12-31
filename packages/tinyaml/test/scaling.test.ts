@@ -110,6 +110,31 @@ const SHAPES: [string, (n: number) => string, (string[] | Record<string, Read>)?
     2_000,
   ],
   [
+    "copying a merge of empty mappings",
+    (n) => `s: &s [${"{}, ".repeat(n)}]\nm: &m {<<: *s}\nb:\n${"  - <<: *m\n".repeat(n)}`,
+    { "tinyaml/yaml": (text) => yaml.parse(text, { merge: true, maxAliasCount: 2 }) },
+  ],
+  [
+    "counting recursive zero-weight aliases",
+    (n) => `a: &a [${"*a, ".repeat(n)}]\nb: [${"*a, ".repeat(n)}]`,
+    ["tinyaml/yaml"],
+  ],
+  [
+    "keeping a tagged collection past the merge limit",
+    (n) => {
+      const keys = Array.from({ length: n }, (_, i) => `k${i}: 1`).join(", ");
+      return `a: &a {${keys}}\nb: !x [${"{<<: *a}, ".repeat(n)}]`;
+    },
+    {
+      "tinyaml/yaml": (text) =>
+        yaml.parse(text, {
+          merge: true,
+          maxAliasCount: 2,
+          customTags: [{ tag: "!x", collection: "seq", resolve: (node) => node }],
+        }),
+    },
+  ],
+  [
     "reusing zero-weight aliases in a merge",
     (n) => `a: &a []\ns: &s [${"*a, ".repeat(n)}]\nb:\n${"  - <<: *s\n".repeat(n)}`,
     { "tinyaml/yaml": (text) => yaml.parse(text, { merge: true, maxAliasCount: 2 }) },

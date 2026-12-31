@@ -122,7 +122,12 @@ export interface Engine {
    * is `value`. `anchors` are the current document's.
    */
   merge?:
-    | ((source: unknown, anchors: Map<string, unknown>, map: object, value: unknown) => unknown)
+    | ((
+        source: unknown,
+        anchors: Map<string, unknown>,
+        map: Record<string, unknown>,
+        value: unknown,
+      ) => unknown)
     | undefined;
   // The next four are js-yaml 5's: the parser reads them only when the engine
   // is neither `lenient` nor `spec`, so the other entries' builds drop them.

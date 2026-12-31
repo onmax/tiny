@@ -105,8 +105,10 @@ export class Pair {
 
 export abstract class Collection {
   items: any[] = [];
-  #value: object;
-  constructor(value: object) {
+  #value: unknown;
+  #flush: (() => void) | undefined;
+  constructor(value: unknown, flush?: () => void) {
+    this.#flush = flush;
     this.#value = value;
   }
   abstract find(key: unknown): any;
@@ -117,7 +119,11 @@ export abstract class Collection {
   has(key: unknown): boolean {
     return this.find(key) !== undefined;
   }
+  raw(): unknown {
+    return this.#value;
+  }
   toJSON(): any {
+    this.#flush?.();
     return this.#value;
   }
   toString(): string {
@@ -150,23 +156,24 @@ export class YAMLMap extends Collection {
 export function toNode(
   value: unknown,
   builtin = false,
+  flush?: () => void,
   nodes = new Map<unknown, Scalar | Collection>(),
 ): any {
   let node = nodes.get(value);
   if (node) return node;
   const seq = Array.isArray(value);
   if (!seq && Object.getPrototypeOf(value ?? 0) !== Object.prototype) return new Scalar(value);
-  const out = seq ? new YAMLSeq(value) : new YAMLMap(value as object);
+  const out = seq ? new YAMLSeq(value, flush) : new YAMLMap(value, flush);
   nodes.set(value, out);
   out.items = seq
-    ? value.map((v) => toNode(v, builtin, nodes))
+    ? value.map((v) => toNode(v, builtin, flush, nodes))
     : (written.get(value as object) ?? Object.entries(value as object)).map(
         ([k, v, name = k as string, bare]) =>
           // yaml's merge key is a new symbol each time.
           new Pair(
-            k === MERGE ? new Scalar(Symbol("<<")) : toNode(k, builtin, nodes),
+            k === MERGE ? new Scalar(Symbol("<<")) : toNode(k, builtin, flush, nodes),
             // Built-in tags only need the raw merge value, even for !!omap.
-            bare ? null : builtin && k === MERGE ? new Scalar(v) : toNode(v, builtin, nodes),
+            bare ? null : builtin && k === MERGE ? new Scalar(v) : toNode(v, builtin, flush, nodes),
             name,
           ),
       );

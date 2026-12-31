@@ -210,6 +210,7 @@ interface Anchor {
   seen: number;
   minimum?: number;
   stable?: boolean;
+  waiting?: Set<Anchor>;
   mapping: object | undefined;
   count: number;
   weight: number;
@@ -262,11 +263,11 @@ function aliasCounter(
     }
     return a.minimum ?? 0;
   };
-  // A zero remains final if all the aliases that contributed to it
-  // already had final weights. Recursive references may still change.
-  let stable = true;
+  // Cache even recursive zeroes. A zero needs another look only when a
+  // dependency first acquires positive weight.
+  let weighing: Anchor;
   const weight = (a: Anchor) => {
-    if (!a.stable) stable = false;
+    if (!a.weight) (a.waiting ??= new Set()).add(weighing);
     return a.count * a.weight;
   };
   const weigh = (anchor: Anchor, lower?: Anchor): number =>
@@ -282,9 +283,13 @@ function aliasCounter(
       if (!max) why = "Alias resolution is disabled";
       else {
         if (!anchor.stable) {
-          stable = true;
+          weighing = anchor;
           anchor.weight = weigh(anchor);
-          anchor.stable = !!anchor.weight || stable;
+          if (anchor.weight && anchor.waiting) {
+            for (const other of anchor.waiting) if (!other.weight) other.stable = false;
+            anchor.waiting.clear();
+          }
+          anchor.stable = true;
         }
         if (++anchor.count * anchor.weight > max) why = excessive;
       }
@@ -359,6 +364,7 @@ function aliasCounter(
 function entries(
   map: object,
   mergeable: (source: unknown) => boolean,
+  select: (sources: unknown[]) => unknown[],
   seen = new Set<object>(),
 ): Iterable<[unknown, unknown]> {
   const pairs = written.get(map);
@@ -368,9 +374,10 @@ function entries(
   for (const [key, value] of pairs)
     if (key !== MERGE) out.set(key, value);
     else
-      for (const source of Array.isArray(value) ? value : [value])
+      for (const source of Array.isArray(value) ? select(value) : [value])
         if (mergeable(source) && !seen.has(source))
-          for (const [k, v] of entries(source, mergeable, seen)) if (!out.has(k)) out.set(k, v);
+          for (const [k, v] of entries(source, mergeable, select, seen))
+            if (!out.has(k)) out.set(k, v);
   return out;
 }
 
@@ -388,6 +395,7 @@ function merger(
   NonNullable<Engine["merge"]>,
   WeakSet<object>,
   (sources: unknown[]) => unknown[],
+  (source: unknown) => boolean,
 ] {
   // When each anchored node opened and closed, and its anchor, which names
   // the node's latest copy.
@@ -403,6 +411,18 @@ function merger(
   // Keep one invalid source for the deferred error and omit empty maps.
   // An open mapping can still gain keys, and an open list can grow.
   const lists = new WeakMap<unknown[], [number, unknown[]]>();
+  const select = (sources: unknown[]) => {
+    const cached = lists.get(sources);
+    if (cached && cached[0] === sources.length) return cached[1];
+    let invalid = false;
+    const work = sources.filter((source) => {
+      if (!mergeable(source)) return !invalid && (invalid = true);
+      if (nodes.get(source)?.[1] === Infinity || written.has(source)) return true;
+      return Object.keys(source).length > 0;
+    });
+    lists.set(sources, [sources.length, work]);
+    return work;
+  };
   let clock = 0;
   return [
     (name, _, value, starts) => {
@@ -458,25 +478,15 @@ function merger(
       };
       // Where keys share a name, as 1 and "1" do, the first one wins.
       const out = {};
-      for (const [k, v] of entries(source, mergeable)) {
+      for (const [k, v] of entries(source, mergeable, select)) {
         const value = copy(v);
         if (!Object.hasOwn(out, String(k))) define(out, String(k), value);
       }
       return out;
     },
     scalars,
-    (sources) => {
-      const cached = lists.get(sources);
-      if (cached && cached[0] === sources.length) return cached[1];
-      let invalid = false;
-      const work = sources.filter((source) => {
-        if (!mergeable(source)) return !invalid && (invalid = true);
-        if (nodes.get(source)?.[1] === Infinity || written.has(source)) return true;
-        return Object.keys(source).length > 0;
-      });
-      lists.set(sources, [sources.length, work]);
-      return work;
-    },
+    select,
+    mergeable,
   ];
 }
 
@@ -531,11 +541,17 @@ function engine(options: ParseOptions, version: unknown, raw: ParseOptions): Eng
     later.push([new Error(MESSAGES[E.MERGE_SOURCE]), at(), reads(), merging]);
   let exceeded = false;
   let committed = 0;
-  const [track, merge, scalars, select] = merger((value, copy) => {
+  const [track, merge, scalars, select, mergeable] = merger((value, copy) => {
     const u = used.get(value);
     if (!copy) use(u);
     else if (u) used.set(copy, Object.assign(u, [copy, 1]));
   }, unmergeable);
+  // A custom tag can discard the aliases it contains. Delay expensive
+  // copies until its resolver requests JSON or keeps a valid collection.
+  const deferred: [number, () => void][] = [];
+  const materialize = () => {
+    for (const [, copy] of deferred.splice(0)) copy();
+  };
   // yaml reports a tag's error on the tag, or on a plain scalar without one.
   const resolve = (type: Tag, input: unknown, span?: Span): unknown => {
     const onError = (message: string) =>
@@ -557,7 +573,17 @@ function engine(options: ParseOptions, version: unknown, raw: ParseOptions): Eng
     // A collection tag may return the node it was given, or nothing for it.
     if (type.collection) value ??= input;
     const node = value instanceof Scalar || value instanceof Collection;
-    if (node) value = (value as Scalar).toJSON();
+    if (type.collection && !known.includes(type) && deferred.length) {
+      if (!node) {
+        while (deferred.length && deferred.at(-1)![0] > span![0]) deferred.pop();
+      } else if (!pendingTags.size) {
+        exceeded ||= !!check(undefined, true);
+        if (exceeded) deferred.length = 0;
+        else materialize();
+      }
+    }
+    if (value instanceof Collection) value = value.raw();
+    else if (value instanceof Scalar) value = value.toJSON();
     if (value === MERGE) {
       self.tag = MERGE_TAG;
       if (span) merges.push(at());
@@ -569,7 +595,7 @@ function engine(options: ParseOptions, version: unknown, raw: ParseOptions): Eng
     const kept = node || known.includes(type);
     if (type.collection && !kept) {
       const from = span![0];
-      const container = (input as Collection).toJSON();
+      const container = input instanceof Collection ? input.raw() : input;
       for (let i = uses.length; i-- && uses[i]![3] > from;)
         if (uses[i]![0] !== container) uses.splice(i, 1);
       while (counts.length && counts.at(-1)![1] > from) counts.pop()![0][1]--;
@@ -644,7 +670,22 @@ function engine(options: ParseOptions, version: unknown, raw: ParseOptions): Eng
       pairsOf(map).push([MERGE, exceeded && value ? {} : value, "<<"]);
       return exceeded ? [] : Array.isArray(value) ? select(value) : [value];
     },
-    merge,
+    merge(source, anchors, map, value) {
+      const u = used.get(source);
+      if (pendingTags.size && u && u[1] > limit && limit >= 0 && mergeable(source)) {
+        deferred.push([
+          at(),
+          () => {
+            const copy = merge(source, anchors, map, value);
+            if (copy && typeof copy === "object")
+              for (const [k, v] of Object.entries(copy))
+                if (!Object.hasOwn(map, k)) define(map, k, v);
+          },
+        ]);
+        return {};
+      }
+      return merge(source, anchors, map, value);
+    },
     // yaml reads on to the end of the second document, and then rejects
     // the source. To be silent, it converts the first and reads none after,
     // not even directives that end the input, which start no document.
@@ -760,7 +801,11 @@ function engine(options: ParseOptions, version: unknown, raw: ParseOptions): Eng
         // yaml merges a `<<` item of its !!pairs, which has nothing to merge.
         if (found === known[3] && merges.at(-1)! > span![1] && (value as unknown[]).includes("<<"))
           unmergeable();
-        if (found) return resolve(found, toNode(value, known.includes(found)), span);
+        if (found) {
+          const builtin = known.includes(found);
+          const flush = !builtin && deferred.length ? materialize : undefined;
+          return resolve(found, toNode(value, builtin, flush), span);
+        }
         if (kt) {
           here(
             "BAD_COLLECTION_TYPE",
