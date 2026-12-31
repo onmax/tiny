@@ -58,56 +58,48 @@ function arg_to_path(path) {
   return path
 }
 
-// returns new [begin, end] or false if not found
-//
-//          {x:3, xxx: 111, y: [111,  {q: 1, e: 2}  ,333]  }
-// f('y',0) returns this       B^^^^^^^^^^^^^^^^^^^^^^^^E
-// then f('1',1) would reduce it to   B^^^^^^^^^^E
-//
-// tinyjson5: update has an index, doc._index, of where the children of each
-// object/array it changes are, counted from its beginning. trail has the
-// index entries from the root to the parent, and gets the element's. Where two
-// children share a key, [begin, end] has what is between them too, so from
-// there on the loops below search the tokens as jju does.
-function find_element_in_tokenlist(element, lvl, doc, position, trail) {
-  var tokens = doc._tokens
-    , begin = position[0]
-    , end = position[1]
-    , parent = trail[lvl]
-    , child
+// tinyjson5: splice by stable token references so edits never shift siblings.
+// Copy tokens because indentation may reuse the same whitespace several times.
+function insert(before, after, tokens) {
+  for (var token of tokens) {
+    before.next = { ...token, prev: before }
+    before = before.next
+  }
+  before.next = after
+  after.prev = before
+}
 
-  if (doc._index && !parent.list) {
-    parent.list = []
-    parent.ids = new Map()
-    for (var i=begin; i<=end; i++) {
-      var key = index_key(tokens[i].stack[lvl])
-      if (key === undefined) continue
-      if (child && child.end === i-begin-1) {
-        // a separator always comes between two children
-        child.end++
-      } else if (parent.ids.has(key)) {
-        doc._index = null
-        break
-      } else {
-        child = { n: parent.list.length, begin: i-begin, end: i-begin }
-        parent.list.push(child)
-        parent.ids.set(key, child)
+// Each path changes once during update. Index a container on first use.
+// Repeated keys can span multiple values, so fall back to jju's scan.
+function find_element_in_tokenlist(element, lvl, doc, position) {
+  var begin = position[0], end = position[1], child
+  if (doc._index) {
+    var ids = doc._index.get(begin)
+    if (!ids) {
+      doc._index.set(begin, ids = new Map())
+      for (var t=begin; t!==end.next; t=t.next) {
+        var key = index_key(t.stack[lvl])
+        if (key === undefined) continue
+        if (child && child[1] === t.prev) {
+          child[1] = t
+        } else if (ids.has(key)) {
+          doc._index = null
+          break
+        } else {
+          ids.set(key, child = [t, t])
+        }
       }
     }
+    if (doc._index) {
+      child = ids.get(index_key(element))
+      return child && child[0].stack[lvl] == element ? child.slice() : false
+    }
   }
-  if (doc._index) {
-    child = parent.ids.get(index_key(element))
-    if (!child || tokens[begin + child.begin].stack[lvl] != element) return false
-    trail.push(child)
-    return [begin + child.begin, begin + child.end]
+  while(begin.stack[lvl] != element) {
+    if (begin === end) return false
+    begin = begin.next
   }
-
-  while(tokens[begin].stack[lvl] != element) {
-    if (begin++ >= end) return false
-  }
-  while(tokens[end].stack[lvl] != element) {
-    if (end-- < begin) return false
-  }
+  while(end.stack[lvl] != element) end = end.prev
   return [begin, end]
 }
 
@@ -122,16 +114,18 @@ function is_whitespace(token_type) {
       || token_type === 'comment'
 }
 
-function find_first_non_ws_token(tokens, begin, end) {
-  while(is_whitespace(tokens[begin].type)) {
-    if (begin++ >= end) return false
+function find_first_non_ws_token(begin, end) {
+  while(is_whitespace(begin.type)) {
+    if (begin === end) return false
+    begin = begin.next
   }
   return begin
 }
 
-function find_last_non_ws_token(tokens, begin, end) {
-  while(is_whitespace(tokens[end].type)) {
-    if (end-- < begin) return false
+function find_last_non_ws_token(begin, end) {
+  while(is_whitespace(end.type)) {
+    if (end === begin.prev) return false
+    end = end.prev
   }
   return end
 }
@@ -148,7 +142,7 @@ function find_last_non_ws_token(tokens, begin, end) {
  * begin - the beginning of the object/array
  * end - last token of the last element (value or comma usually)
  */
-function detect_indent_style(tokens, is_array, begin, end, level) {
+function detect_indent_style(is_array, begin, end, level) {
   var result = {
     sep1: [],
     sep2: [],
@@ -156,7 +150,7 @@ function detect_indent_style(tokens, is_array, begin, end, level) {
     newline: [],
   }
 
-  if (tokens[end].type === 'separator' && tokens[end].stack.length !== level+1 && tokens[end].raw !== ',') {
+  if (end.type === 'separator' && end.stack.length !== level+1 && end.raw !== ',') {
     // either a beginning of the array (no last element) or other weird situation
     //
     // just return defaults
@@ -165,58 +159,58 @@ function detect_indent_style(tokens, is_array, begin, end, level) {
 
   //                              ' "key"  : "value"  ,'
   // skipping last separator, we're now here        ^^
-  if (tokens[end].type === 'separator')
-    end = find_last_non_ws_token(tokens, begin, end - 1)
+  if (end.type === 'separator')
+    end = find_last_non_ws_token(begin, end.prev)
   if (end === false) return result
 
   //                              ' "key"  : "value"  ,'
   // skipping value                          ^^^^^^^
-  while(tokens[end].stack.length > level) end--
+  while(end.stack.length > level) end = end.prev
 
   if (!is_array) {
-    while(is_whitespace(tokens[end].type)) {
-      if (end < begin) return result
-      if (tokens[end].type === 'whitespace') {
-        result.sep2.unshift(tokens[end])
+    while(is_whitespace(end.type)) {
+      if (end === begin.prev) return result
+      if (end.type === 'whitespace') {
+        result.sep2.unshift(end)
       } else {
         // newline, comment or other unrecognized codestyle
         return result
       }
-      end--
+      end = end.prev
     }
 
     //                              ' "key"  : "value"  ,'
     // skipping separator                    ^
-    assert.equal(tokens[end].type, 'separator')
-    assert.equal(tokens[end].raw, ':')
-    while(is_whitespace(tokens[--end].type)) {
-      if (end < begin) return result
-      if (tokens[end].type === 'whitespace') {
-        result.sep1.unshift(tokens[end])
+    assert.equal(end.type, 'separator')
+    assert.equal(end.raw, ':')
+    while(is_whitespace((end = end.prev).type)) {
+      if (end === begin.prev) return result
+      if (end.type === 'whitespace') {
+        result.sep1.unshift(end)
       } else {
         // newline, comment or other unrecognized codestyle
         return result
       }
     }
 
-    assert.equal(tokens[end].type, 'key')
-    end--
+    assert.equal(end.type, 'key')
+    end = end.prev
   }
 
   //                              ' "key"  : "value"  ,'
   // skipping key                   ^^^^^
-  while(is_whitespace(tokens[end].type)) {
-    if (end < begin) return result
-    if (tokens[end].type === 'whitespace') {
-      result.prefix.unshift(tokens[end])
-    } else if (tokens[end].type === 'newline') {
-      result.newline.unshift(tokens[end])
+  while(is_whitespace(end.type)) {
+    if (end === begin.prev) return result
+    if (end.type === 'whitespace') {
+      result.prefix.unshift(end)
+    } else if (end.type === 'newline') {
+      result.newline.unshift(end)
       return result
     } else {
       // comment or other unrecognized codestyle
       return result
     }
-    end--
+    end = end.prev
   }
 
   return result
@@ -227,7 +221,9 @@ function Document(text, options) {
 
   if (options == null) options = {}
   //options._structure = true
-  var tokens = self._tokens = tokenize(text, options)
+  var tokens = tokenize(text, options)
+  var root = self._root = {}
+  insert(root, root, tokens)
   self._data = tokens.data
   tokens.data = null
   self._options = options
@@ -314,17 +310,16 @@ Document.prototype.set = function(path, value) {
     }
   }
 
-  // for inserting document
-  if (!this._tokens.length)
-    this._tokens = [ { raw: '', type: 'literal', stack: [], value: undefined } ]
+  var root = this._root
+  if (root.next === root)
+    insert(root, root, [ { raw: '', type: 'literal', stack: [], value: undefined } ])
 
   var position = [
-    find_first_non_ws_token(this._tokens, 0, this._tokens.length - 1),
-    find_last_non_ws_token(this._tokens, 0, this._tokens.length - 1),
+    find_first_non_ws_token(root.next, root.prev),
+    find_last_non_ws_token(root.next, root.prev),
   ]
-  var trail = [this._index]
   for (var i=0; i<path.length-1; i++) {
-    position = find_element_in_tokenlist(path[i], i, this, position, trail)
+    position = find_element_in_tokenlist(path[i], i, this, position)
     if (position == false) throw Error('internal error, please report this')
   }
   // assume that i == path.length-1 here
@@ -336,7 +331,7 @@ Document.prototype.set = function(path, value) {
   } else if (!new_key) {
     // replace old value with a new one (or deleting something)
     var pos_old = position
-    position = find_element_in_tokenlist(path[i], i, this, position, trail)
+    position = find_element_in_tokenlist(path[i], i, this, position)
 
     if (value === undefined && position !== false) {
       // deleting element (position !== false ensures there's something)
@@ -346,34 +341,34 @@ Document.prototype.set = function(path, value) {
         // removing element from an object, `{x:1, key:CURRENT} -> {x:1}`
         // removing sep, literal and optional sep
         // ':'
-        var pos2 = find_last_non_ws_token(this._tokens, pos_old[0], position[0] - 1)
-        assert.equal(this._tokens[pos2].type, 'separator')
-        assert.equal(this._tokens[pos2].raw, ':')
+        var pos2 = find_last_non_ws_token(pos_old[0], position[0].prev)
+        assert.equal(pos2.type, 'separator')
+        assert.equal(pos2.raw, ':')
         sloppySet(position, 0, pos2)
 
         // key
-        var pos2 = find_last_non_ws_token(this._tokens, pos_old[0], position[0] - 1)
-        assert.equal(this._tokens[pos2].type, 'key')
-        assert.equal(this._tokens[pos2].value, path[path.length-1])
+        var pos2 = find_last_non_ws_token(pos_old[0], position[0].prev)
+        assert.equal(pos2.type, 'key')
+        assert.equal(pos2.value, path[path.length-1])
         sloppySet(position, 0, pos2)
       }
 
       // removing comma in arrays and objects
-      var pos2 = find_last_non_ws_token(this._tokens, pos_old[0], position[0] - 1)
-      assert.equal(this._tokens[pos2].type, 'separator')
-      if (this._tokens[pos2].raw === ',') {
+      var pos2 = find_last_non_ws_token(pos_old[0], position[0].prev)
+      assert.equal(pos2.type, 'separator')
+      if (pos2.raw === ',') {
         sloppySet(position, 0, pos2)
       } else {
         // beginning of the array/object, so we should remove trailing comma instead
-        pos2 = find_first_non_ws_token(this._tokens, position[1] + 1, pos_old[1])
-        assert.equal(this._tokens[pos2].type, 'separator')
-        if (this._tokens[pos2].raw === ',') {
+        pos2 = find_first_non_ws_token(position[1].next, pos_old[1])
+        assert.equal(pos2.type, 'separator')
+        if (pos2.raw === ',') {
           sloppySet(position, 1, pos2)
         }
       }
 
     } else {
-      var indent = detect_indent_style(this._tokens, Array.isArray(data), pos_old[0], position[1] - 1, i)
+      var indent = detect_indent_style(Array.isArray(data), pos_old[0], position[1]?.prev, i)
       var newtokens = value_to_tokenlist(value, path, this._options, false, indent)
     }
 
@@ -382,10 +377,10 @@ Document.prototype.set = function(path, value) {
     var path_1 = path.slice(0, i)
 
     //  find a last separator after which we're inserting it
-    var pos2 = find_last_non_ws_token(this._tokens, position[0] + 1, position[1] - 1)
+    var pos2 = find_last_non_ws_token(position[0].next, position[1].prev)
     assert(pos2 !== false)
 
-    var indent = detect_indent_style(this._tokens, Array.isArray(data), position[0] + 1, pos2, i)
+    var indent = detect_indent_style(Array.isArray(data), position[0].next, pos2, i)
 
     var newtokens = value_to_tokenlist(value, path, this._options, false, indent)
 
@@ -405,9 +400,9 @@ Document.prototype.set = function(path, value) {
     newtokens.unshift.apply(newtokens, prefix)
 
     // check if prev token is a separator AND they're at the same level
-    if (this._tokens[pos2].type === 'separator' && this._tokens[pos2].stack.length === path.length-1) {
+    if (pos2.type === 'separator' && pos2.stack.length === path.length-1) {
       // previous token is either , or [ or {
-      if (this._tokens[pos2].raw === ',') {
+      if (pos2.raw === ',') {
         // restore ending comma
         newtokens.push({raw: ',', type: 'separator', stack: path_1})
       }
@@ -416,30 +411,12 @@ Document.prototype.set = function(path, value) {
       newtokens.unshift({raw: ',', type: 'separator', stack: path_1})
     }
 
-    assert.equal(this._tokens[position[1]].type, 'separator')
-    sloppySet(position, 0, pos2+1)
+    assert.equal(position[1].type, 'separator')
+    sloppySet(position, 0, pos2.next)
     sloppySet(position, 1, pos2)
   }
 
-  // tinyjson5: move what comes after in the index, and keep more tokens than
-  // fit on the call stack out of apply
-  var removed = position[1] - position[0] + 1
-    , moved = newtokens.length - removed
-  if (moved) {
-    for (var i=1; i<trail.length; i++) {
-      trail[i].end += moved
-      for (var n=trail[i].n+1, list=trail[i-1].list; n<list.length; n++) {
-        list[n].begin += moved
-        list[n].end += moved
-      }
-    }
-  }
-  if (newtokens.length > 10000) {
-    this._tokens = this._tokens.slice(0, position[0]).concat(newtokens, this._tokens.slice(position[1] + 1))
-  } else {
-    this._tokens.splice.apply(this._tokens, [position[0], removed].concat(newtokens))
-  }
-
+  insert(position[0].prev, position[1].next, newtokens)
   return this
 }
 
@@ -474,9 +451,12 @@ Document.prototype.has = function(path) {
 Document.prototype.update = function(value) {
   var self = this
   // tinyjson5: this sets each path once, so new keys can stay out of the index
-  self._index = {}
-  change([], self._data, value)
-  self._index = null
+  self._index = new Map()
+  try {
+    change([], self._data, value)
+  } finally {
+    self._index = null
+  }
   return self
 
   function change(path, old_data, new_data) {
@@ -528,9 +508,9 @@ Document.prototype.update = function(value) {
 }
 
 Document.prototype.toString = function() {
-  return this._tokens.map(function(x) {
-    return x.raw
-  }).join('')
+  var text = ''
+  for (var t=this._root.next; t!==this._root; t=t.next) text += t.raw
+  return text
 }
 
 function updateJSON(source, new_value, options) {
