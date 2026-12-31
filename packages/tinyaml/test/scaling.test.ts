@@ -87,7 +87,7 @@ const SHAPES: [string, (n: number) => string, (string[] | Record<string, Read>)?
   ],
   [
     "unknown tags in an unknown tag's collection, as in CloudFormation",
-    (n) => `- !If [c, !Ref X]\r\n`.repeat(n),
+    (n) => `- !If ["a\uFEFFb", !Ref X]\r\n`.repeat(n),
     ["tinyaml/yaml"],
     4_000,
   ],
@@ -109,19 +109,26 @@ const SHAPES: [string, (n: number) => string, (string[] | Record<string, Read>)?
     ["tinyaml/yaml"],
     2_000,
   ],
-  [
-    "merges past the alias limit",
-    (n) =>
-      `a: &a {${Array.from({ length: n }, (_, i) => `k${i}: 1`).join(", ")}}\nb:\n${"  - <<: *a\n".repeat(n)}`,
+  ...[
+    { suffix: "", prefix: "", item: "<<: *a" },
+    { suffix: " after a recursive alias", prefix: "&root\nself: *root\n", item: "<<: *a" },
+    { suffix: " in pairs", prefix: "", item: "!!pairs [{<<: *a}]" },
+  ].map(({ suffix, prefix, item }): (typeof SHAPES)[number] => [
+    "merges past the alias limit" + suffix,
+    (n) => {
+      const keys = Array.from({ length: n }, (_, i) => `k${i}: 1`).join(", ");
+      return `${prefix}a: &a {${keys}}\nb:\n${`  - ${item}\n`.repeat(n)}`;
+    },
     { "tinyaml/yaml": (text) => yaml.parse(text, { logLevel: "silent", merge: true }) },
     3_000,
-  ],
+  ]),
   [
     "aliases and collections a tag discards in an anchored list",
-    (n) => `&l\n- &a 1\n${"- *a\n- !x [1]\n".repeat(n)}`,
+    (n) => `&l\n- &a 1\n${"- *a\n- {<<: 1}\n- !x [1]\n".repeat(n)}`,
     {
       "tinyaml/yaml": (text) =>
         yaml.parse(text, {
+          merge: true,
           maxAliasCount: 1e9,
           customTags: [{ tag: "!x", collection: "seq", resolve: () => 1 }],
         }),

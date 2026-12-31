@@ -207,6 +207,7 @@ const short = (tag: string) =>
 // alias, so the parser records the anchors and aliases, and `check` replays
 // them once they're read.
 interface Anchor {
+  seen: number;
   count: number;
   weight: number;
   // A scalar or pair in the node, outside its aliases and anchored collections.
@@ -237,6 +238,8 @@ function aliasCounter(
   const anchors = new Map<string, Anchor>();
   const nodes = new Set<unknown>();
   const read: Read[] = [];
+  const excessive = "Excessive alias count indicates a resource exhaustion attack";
+  let exceeded = false;
   let done = 0;
   let why: string | undefined;
   let open: Anchor | undefined;
@@ -259,10 +262,14 @@ function aliasCounter(
       if (!max) why = "Alias resolution is disabled";
       else {
         anchor.weight ||= weigh(anchor);
-        if (++anchor.count * anchor.weight > max)
-          why = "Excessive alias count indicates a resource exhaustion attack";
+        if (++anchor.count * anchor.weight > max) why = excessive;
       }
     }
+    // A recursive alias can stall ordered checks until the document ends.
+    // A closed mapping with a pair weighs at least one, so its direct
+    // references alone can prove the limit before we copy another merge.
+    // The final ordered check still decides which error to report.
+    if (closed && exceeded) return excessive;
     return done > upTo ? undefined : why;
   };
   return [
@@ -271,6 +278,7 @@ function aliasCounter(
       : (name, depth, value, starts) => {
           if (starts === undefined) {
             const r: Read = [anchors.get(name)!, at()];
+            if (r[0]?.leaf && ++r[0].seen > max) exceeded = true;
             read.push(r);
             open?.aliases.push(r);
           } else if (!starts && open?.depth === depth + 1) {
@@ -279,6 +287,7 @@ function aliasCounter(
             open = open.parent;
           } else {
             const anchor: Anchor = {
+              seen: 1,
               count: 1,
               weight: 0,
               leaf: !starts,
@@ -467,6 +476,7 @@ function engine(options: ParseOptions, version: unknown, raw: ParseOptions): Eng
   const final = tags.every((t) => !t.collection || t.tag === Y + t.collection || known.includes(t));
   const unmergeable = () =>
     later.push([new Error(MESSAGES[E.MERGE_SOURCE]), at(), reads(), merging]);
+  const over = () => final && !!check(undefined, true);
   const [track, merge, scalars] = merger(
     (value, copy) => {
       const u = used.get(value);
@@ -474,7 +484,7 @@ function engine(options: ParseOptions, version: unknown, raw: ParseOptions): Eng
       else if (u) used.set(copy, Object.assign(u, [copy, 1]));
     },
     unmergeable,
-    () => final && !!check(undefined, true),
+    over,
   );
   // yaml reports a tag's error on the tag, or on a plain scalar without one.
   const resolve = (type: Tag, input: unknown, span?: Span): unknown => {
@@ -514,7 +524,7 @@ function engine(options: ParseOptions, version: unknown, raw: ParseOptions): Eng
         if (uses[i]![0] !== container) uses.splice(i, 1);
       while (counts.length && counts.at(-1)![1] > from) counts.pop()![0][1]--;
       drop(from);
-      later = later.filter((l) => l[1] <= from);
+      while (later.length && later.at(-1)![1] > from) later.pop();
     }
     // yaml's !!omap reads its mappings' pairs without merging them.
     if (type === omap) {
@@ -578,7 +588,9 @@ function engine(options: ParseOptions, version: unknown, raw: ParseOptions): Eng
     merge(source, anchors, map, value) {
       bare = false;
       if (!left--) {
-        pairsOf(map).push([MERGE, value, "<<"]);
+        // Keep the pair for tag validation without walking a rejected
+        // source again when toNode converts the surrounding collection.
+        pairsOf(map).push([MERGE, over() && value ? {} : value, "<<"]);
         left = ((Array.isArray(value) && value.length) || 1) - 1;
       }
       merging = map;

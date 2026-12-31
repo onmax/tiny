@@ -303,7 +303,9 @@ let handles = new Map<string, string>();
 // a document parsed inside another gives the outer one's back.
 // js-yaml 4 maps its marks itself, in ../js-yaml/load.ts.
 let marked: [string, string, ReturnType<typeof countLines>] | undefined;
-let mapped: [input: string, buffer: string, i: number, dropped: number] | undefined;
+let mapped:
+  | [input: string, buffer: string, i: number, dropped: number, marks: number[]]
+  | undefined;
 
 /**
  * What counts the line breaks in `text` before an offset, on from the last,
@@ -360,22 +362,37 @@ export function original(
   let i = 0;
   // How many characters of `input` the copy dropped before `i`.
   let dropped = 0;
-  if ((repeats || yaml) && mapped?.[0] === input && mapped[1] === buffer) {
-    [, , i, dropped] = mapped;
-    // A tag's warning points before those in its collection. A byte order
-    // mark on the way back starts it over, as it may be in the copy too.
-    if (i - dropped > position) {
-      while (i && i - dropped >= position && input[i - 1] !== "\uFEFF")
-        if (input[--i] === "\r" && input[i + 1] === "\n") dropped--;
-      if (i - dropped >= position) i = dropped = 0;
+  let marks: number[] = [];
+  if (
+    (repeats || yaml) &&
+    mapped?.[0] === input &&
+    mapped[1] === buffer &&
+    (yaml || mapped[2] - mapped[3] <= position)
+  ) {
+    [, , i, dropped, marks] = mapped;
+    // A tag's warning points before those in its collection. Only undo
+    // marks that normalization dropped, leaving literal ones in scalars.
+    if (yaml && i - dropped > position) {
+      while (i && i - dropped >= position) {
+        i--;
+        if (input[i] === "\r" && input[i + 1] === "\n") dropped--;
+        else if (marks.at(-1) === i) {
+          marks.pop();
+          dropped--;
+        }
+      }
     }
   }
   // Whether the copy dropped the byte order mark at `i`: the first one, or
   // one the copy doesn't have there. A position points past those it's at.
   const bom = (i: number) => input[i] === "\uFEFF" && (!i || buffer[i - dropped] !== "\uFEFF");
   for (; i - dropped < position || (!lenient && bom(i)); i++)
-    if ((input[i] === "\r" && input[i + 1] === "\n") || (!lenient && bom(i))) dropped++;
-  if ((repeats || yaml) && marked) mapped = [input, buffer, i, dropped];
+    if (input[i] === "\r" && input[i + 1] === "\n") dropped++;
+    else if (!lenient && bom(i)) {
+      if (yaml) marks.push(i);
+      dropped++;
+    }
+  if ((repeats || yaml) && marked) mapped = [input, buffer, i, dropped, marks];
   return position + dropped;
 }
 

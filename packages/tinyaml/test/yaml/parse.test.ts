@@ -1082,6 +1082,8 @@ describe("parse", () => {
       const discarded = "a: &a {k: 1}\nb: !x [{<<: *a}, {<<: *a}, {<<: *a}]";
       agree([
         [over, merge],
+        [`&root\nself: *root\n${over}`, merge],
+        [`${over}c: !!pairs [{<<: *a}]`, merge],
         [over, { merge: true, maxAliasCount: 0 }],
         [over, { merge: true, maxAliasCount: 3 }],
         [`c: {<<: 1}\n${over}`, merge],
@@ -1108,6 +1110,7 @@ describe("parse", () => {
         "- !a [b, !c d, !e {f: !g h}]\n- !i [!j k]\n",
         "- !a [b,\r\n !c d,\r\n !e {f: !g h}]\r\n- !i [\r\n  !j k]\r\n",
         "\uFEFF!a [b,\r\n !c d]\r\n",
+        '- !a ["a\uFEFFb", !c d]\r\n- !e [!f g]\r\n',
         "%FOO a  b \t # c\n%BAR\t \n---\n!a [!b c]",
       ]) {
         const told = (parse: Parse) => {
