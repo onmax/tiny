@@ -147,10 +147,16 @@ describe("tinylinkify/linkify-it", () => {
     expect(found[0]).toEqual(found[1]);
   });
 
-  it("keeps the patterns of a frozen `re` readable", () => {
-    const l = LinkifyIt();
-    Object.freeze(l.re);
-    expect(l.match("a.com me@x.org")?.map((m) => m.raw)).toEqual(["a.com", "me@x.org"]);
+  it("keeps the patterns of a frozen `re`, and what you change on them", () => {
+    const found = [LinkifyIt, Original].map((make) => {
+      const l = make();
+      Object.freeze(l.re);
+      const before = l.match("a.com me@x.org")?.map((m) => m.raw);
+      l.re.email_fuzzy_global!.exec = () => null;
+      return [before, l.match("a.com me@x.org")?.map((m) => m.raw)];
+    });
+    expect(found[0]).toEqual([["a.com", "me@x.org"], ["a.com"]]);
+    expect(found[0]).toEqual(found[1]);
   });
 
   it("throws on an invalid TLD or template when it compiles, not when it matches", () => {

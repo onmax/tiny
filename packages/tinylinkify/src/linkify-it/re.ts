@@ -17,7 +17,7 @@ const Z = "[ \\xA0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000]";
 // fuzzy link pattern, which holds this class nine times, is 19 KiB with
 // uc.micro's.
 const unit = (code: number) =>
-  code >= 0xd800 && code < 0xe000
+  code >> 11 === 0x1b
     ? `\\u${code.toString(16)}`
     : String.fromCharCode(code).replace(/[\\\]^[-]/, "\\$&");
 
