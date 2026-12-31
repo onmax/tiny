@@ -32,6 +32,7 @@ function P(): string {
   if (punctuation) return punctuation;
   let all = "";
   for (let i = 0; i < 0x20000; i += 4096)
+    // SAFETY: `apply` takes any array-like, and a typed array of code points is one.
     all += String.fromCodePoint.apply(
       null,
       new Uint32Array(4096).map((_, c) => i + c) as unknown as number[],

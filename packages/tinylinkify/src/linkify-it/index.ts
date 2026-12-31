@@ -191,10 +191,10 @@ function compile(self: any) {
   re.src_tlds = tlds.join("|");
 
   const { src_tlds, src_ZPCc } = re;
-  const source =
-    (name: string, tpl = re[`tpl_${name}`]) =>
-    () =>
-      tpl.replace("%TLDS%", src_tlds);
+  const source = (name: string) => {
+    const tpl = re[`tpl_${name}`];
+    return () => tpl.replace("%TLDS%", src_tlds);
+  };
   for (const name of ["email_fuzzy", "link_fuzzy", "link_no_ip_fuzzy"]) {
     make(name, "i", source(name));
     make(`${name}_global`, "ig", source(name));
@@ -373,6 +373,7 @@ interface LinkifyItConstructor {
   prototype: LinkifyIt;
 }
 
+// SAFETY: it returns an instance with and without `new`, and its prototype gets the methods below.
 const LinkifyIt = function LinkifyIt(this: any, schemas?: any, options?: any) {
   // Cast, so `instanceof` doesn't narrow `this` to the bare function's `{}`.
   if (!(this instanceof (LinkifyIt as any))) return new (LinkifyIt as any)(schemas, options);
