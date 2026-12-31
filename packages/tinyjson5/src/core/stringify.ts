@@ -5,6 +5,9 @@
 import { json5, lean, setMode, v1, type Mode } from "./mode.ts";
 import { ESCAPES, formatChar, isIdContinue, isIdStart } from "./unicode.ts";
 
+// Without a reliable proxy check, keep the observable reads of the full list.
+const isProxy = globalThis.process?.getBuiltinModule?.("node:util")?.types?.isProxy;
+
 export type Replacer = (this: any, key: string, value: any) => any;
 
 export interface StringifyOptions {
@@ -32,6 +35,7 @@ function write(value: any, replacer: any, space: any): string | undefined {
   let propertyList: string[] | undefined;
   // Where each name in a long list is, unless every object inherits one.
   let order: Map<string, number> | undefined;
+  let wide: WeakSet<object> | undefined;
   let replacerFunc: Replacer | undefined;
   let gap = "";
   let quote: unknown;
@@ -66,7 +70,10 @@ function write(value: any, replacer: any, space: any): string | undefined {
     else if (v1) babelForOf(replacer, add);
     else for (const v of replacer as unknown[]) add(v);
     propertyList = [...keys.keys()];
-    if (keys.size > 500 && !propertyList.some((key) => key in Object.prototype)) order = keys;
+    if (keys.size > 500 && !propertyList.some((key) => key in Object.prototype)) {
+      order = keys;
+      wide = new WeakSet();
+    }
   }
 
   if (space instanceof Number) space = Number(space);
@@ -125,12 +132,26 @@ function write(value: any, replacer: any, space: any): string | undefined {
     let keys = propertyList ?? Object.keys(value);
     // Reading a long list's every name from every object is slow, so a plain
     // object with fewer names gives the ones it has, in the list's order.
-    if (order && [Object.prototype, null].includes(Object.getPrototypeOf(value))) {
+    if (
+      order &&
+      isProxy &&
+      !isProxy(value) &&
+      !wide!.has(value) &&
+      [Object.prototype, null].includes(Object.getPrototypeOf(value))
+    ) {
       const names = Object.getOwnPropertyNames(value);
-      if (names.length < order.size)
-        keys = names
-          .filter((key) => order!.has(key))
-          .sort((a, b) => order!.get(a)! - order!.get(b)!);
+      if (names.length >= order.size) wide!.add(value);
+      else {
+        const present = names.filter((key) => order!.has(key));
+        // Getters and nested values can run hooks that add later listed keys.
+        if (
+          present.every((key) => {
+            const d = Object.getOwnPropertyDescriptor(value, key)!;
+            return !d.get && (d.value == null || !["object", "function"].includes(typeof d.value));
+          })
+        )
+          keys = present.sort((a, b) => order!.get(a)! - order!.get(b)!);
+      }
     }
     for (const key of keys) {
       const property = serializeProperty(key, value);

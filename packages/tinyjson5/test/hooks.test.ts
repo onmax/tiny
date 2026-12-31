@@ -93,6 +93,21 @@ describe.each(pairs)("against %s", (_, ours, theirs) => {
 describe("long replacer lists", () => {
   const names = Array.from({ length: 600 }, (_, i) => `k${599 - i}`);
 
+  it.each([root, json5, json5V1])(
+    "reads listed keys in order even when they appear later",
+    (lib) => {
+      const row = {
+        get k599() {
+          Object.assign(this, { k598: 2 });
+          return 1;
+        },
+      };
+      expect(lib.stringify(row, names)).toBe("{k599:1,k598:2}");
+      const proxy = new Proxy({}, { get: (_, key) => (key === "k598" ? 2 : undefined) });
+      expect(lib.stringify(proxy, names)).toBe("{k598:2}");
+    },
+  );
+
   it.each(pairs)("write what each kind of object holds, as %s does", (_, ours, theirs) => {
     class Row {
       k1 = 1;
