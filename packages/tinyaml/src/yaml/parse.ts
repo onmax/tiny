@@ -603,7 +603,12 @@ function engine(options: ParseOptions, version: unknown, raw: ParseOptions): Eng
         // tells them apart only by how they're written out. A key a merge
         // copied in has no pair.
         if (!fresh)
-          repeated = key === Object(key) || (seen ? key === key && seen.has(key) : key === name);
+          repeated =
+            key === Object(key)
+              ? !!seen && [...seen].some((k) => k === Object(k))
+              : seen
+                ? key === key && seen.has(key)
+                : key === name;
         keys.set(name, (seen ?? new Set()).add(key));
         pairs.push(bare ? [key, value, name, true] : [key, value, name]);
         bare = false;

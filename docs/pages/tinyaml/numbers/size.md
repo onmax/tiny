@@ -16,7 +16,7 @@ description: Bundle size of each tinyaml entry and the library it replaces, mini
 | js-yaml 4            | 42.8 KiB | 14.4 KiB |
 | `tinyaml/js-yaml-v5` | 39.5 KiB | 16.2 KiB |
 | js-yaml 5            | 56.4 KiB | 17.1 KiB |
-| `tinyaml/yaml`       | 39.9 KiB | 17.0 KiB |
+| `tinyaml/yaml`       | 40.2 KiB | 17.2 KiB |
 | yaml 2               | 95.8 KiB | 29.9 KiB |
 | yaml 3.0.0-2         | 98.0 KiB | 30.5 KiB |
 | `tinyaml/yamljs`     | 18.2 KiB | 8.1 KiB  |

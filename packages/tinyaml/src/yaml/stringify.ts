@@ -7,6 +7,7 @@ import {
   schemaOf,
   schemas,
   timestamp,
+  written,
   Y,
   type CustomTags,
   type Tag,
@@ -59,10 +60,12 @@ export interface StringifyOptions {
 
 type StringType = "BLOCK_FOLDED" | "BLOCK_LITERAL" | "PLAIN" | "QUOTE_DOUBLE" | "QUOTE_SINGLE";
 
-// A scalar has `value`, an alias `source`, a collection `seq` or `map`.
+// A scalar has `value`, an alias `source`, a collection `seq` or `map`, and a
+// key that `stringifyKey` wrote `text`.
 // Like yaml's nodes, it converts to a string for `a.key < b.key` comparisons.
 class Node {
   declare source?: string;
+  declare text?: string;
   declare value?: unknown;
   declare seq?: Node[];
   declare map?: Pair[];
@@ -123,6 +126,7 @@ interface Builder {
   /** Each object written so far, unless repeated ones aren't aliased. */
   sources: Map<object, Node> | undefined;
   aliases: number;
+  inKey?: boolean;
 }
 
 function createNode(value: any, b: Builder): Node {
@@ -161,12 +165,29 @@ function createNode(value: any, b: Builder): Node {
       }
     } else {
       node.map = [];
+      // The JS object may have collapsed a collection key and a scalar
+      // with the same spelling. Keep both pairs in their original order.
+      const pairs = b.inKey && written.get(value);
+      if (pairs && pairs.some(([k]) => k === Object(k))) {
+        for (const [k, item, name] of pairs)
+          node.map.push({
+            key:
+              k === Object(k) && !(k instanceof Date || k instanceof Uint8Array)
+                ? new Node({ text: name })
+                : createNode(name, b),
+            value: createNode(item, b),
+          });
+        return node;
+      }
       for (const key of value instanceof Map ? value.keys() : Object.keys(value)) {
         const entry = value instanceof Map ? value.get(key) : value[key];
         const item = typeof b.replacer === "function" ? b.replacer.call(value, key, entry) : entry;
         if (typeof b.replacer === "object" && !b.replacer.has(key)) continue;
         if (item !== undefined || b.keepUndefined)
-          node.map.push({ key: createNode(key, b), value: createNode(item, b) });
+          node.map.push({
+            key: createNode(key, b),
+            value: createNode(item, b),
+          });
       }
       if (b.sort) node.map.sort(b.sort);
     }
@@ -238,6 +259,7 @@ function checkAnchor(anchor: string): void {
 }
 
 function write(node: Node, ctx: Context): string {
+  if (node.text) return node.text.replaceAll("\n", `\n${ctx.indent}`);
   if (node.source !== undefined) {
     const src = `*${node.source}`;
     checkAnchor(node.source);
@@ -652,10 +674,14 @@ function consumeMoreIndentedLines(text: string, i: number, indent: number): numb
   return end;
 }
 
-/** A collection key as yaml writes it into a JS object: in flow style. */
-export function stringifyKey(key: object): string {
+/**
+ * A collection key as yaml writes it into a JS object: in flow style. A nested
+ * collection key keeps its formatting, as
+ * quoting it again at each level would double its escapes.
+ */
+export function stringifyKey(key: unknown): string {
   if (key instanceof Date || key instanceof Uint8Array) return String(key);
-  const node = createNode(key, builder({}, []));
+  const node = createNode(key, { ...builder({}, []), inKey: true });
   const ctx = context({}, schemas.core!);
   ctx.inFlow = true;
   return isCollection(node) ? collection(node, ctx) : write(node, ctx);

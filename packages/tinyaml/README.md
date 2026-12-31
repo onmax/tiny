@@ -33,7 +33,7 @@ tinyaml ships drop-in replacements for js-yaml 4 and 5, yaml 2, yamljs and @std/
 | --------- | -------------------- | --------------: | -----------: | ----------: |
 | js-yaml 4 | `tinyaml/js-yaml`    | 14.4 → 11.6 KiB |  1.6× faster | 1.7× faster |
 | js-yaml 5 | `tinyaml/js-yaml-v5` | 17.0 → 16.1 KiB |  1.5× faster | 1.8× faster |
-| yaml 2    | `tinyaml/yaml`       | 29.8 → 16.9 KiB | 12.0× faster | 2.8× faster |
+| yaml 2    | `tinyaml/yaml`       | 29.9 → 17.2 KiB | 12.0× faster | 2.8× faster |
 | yamljs    | `tinyaml/yamljs`     |   8.8 → 8.1 KiB |  5.1× faster | 1.1× faster |
 | @std/yaml | `tinyaml/std`        | 11.2 → 10.7 KiB |  2.4× faster | 1.6× faster |
 
