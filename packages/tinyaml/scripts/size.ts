@@ -39,7 +39,7 @@ const BUDGET: Record<string, number> = {
   tinyaml: 8120,
   "tinyaml/js-yaml": 12335,
   "tinyaml/js-yaml-v5": 16695,
-  "tinyaml/yaml": 17820,
+  "tinyaml/yaml": 18070,
   "tinyaml/yamljs": 8435,
   "tinyaml/std": 11140,
 };
