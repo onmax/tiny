@@ -176,6 +176,17 @@ describe("jju", () => {
         ] as const,
     ),
     [
+      "editing siblings after a nested numeric key collision",
+      500,
+      (n: number) => {
+        const object = (value: object) =>
+          Object.fromEntries(Array.from({ length: n }, (_, i) => [`k${i}`, value]));
+        const text = JSON.stringify({ first: { "1": 1, "01": 2 }, ...object({ a: 1 }) });
+        const value = { first: { "1": 3, "01": 2 }, ...object({ a: [1], b: 1 }) };
+        return () => ours.update(text, value);
+      },
+    ],
+    [
       "analyzing empty containers",
       1000,
       (n: number) => {

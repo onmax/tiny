@@ -73,9 +73,11 @@ function insert(before, after, tokens) {
 // Repeated keys can span multiple values, so fall back to jju's scan.
 function find_element_in_tokenlist(element, lvl, doc, position) {
   var begin = position[0], end = position[1], child
-  if (doc._index) {
+  if (doc._index && !doc._scan) {
     var ids = doc._index.get(begin)
-    if (!ids) {
+    if (ids === false) {
+      doc._scan = true
+    } else if (!ids) {
       doc._index.set(begin, ids = new Map())
       for (var t=begin; t!==end.next; t=t.next) {
         var key = index_key(t.stack[lvl])
@@ -83,14 +85,15 @@ function find_element_in_tokenlist(element, lvl, doc, position) {
         if (child && child[1] === t.prev) {
           child[1] = t
         } else if (ids.has(key)) {
-          doc._index = null
+          doc._index.set(begin, false)
+          doc._scan = true
           break
         } else {
           ids.set(key, child = [t, t])
         }
       }
     }
-    if (doc._index) {
+    if (!doc._scan) {
       child = ids.get(index_key(element))
       return child && child[0].stack[lvl] == element ? child.slice() : false
     }
@@ -310,6 +313,8 @@ Document.prototype.set = function(path, value) {
     }
   }
 
+  // A repeated key only makes the rest of this path ambiguous.
+  this._scan = false
   var root = this._root
   if (root.next === root)
     insert(root, root, [ { raw: '', type: 'literal', stack: [], value: undefined } ])
