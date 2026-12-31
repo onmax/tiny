@@ -536,11 +536,10 @@ describe("parse", () => {
     let key: unknown = maps;
     for (let i = 0; i < 20; i++) key = [key];
     let copied = 0;
-    stringifyKey(key, (length) => {
+    const text = stringifyKey(key, (length) => {
       copied += length;
     });
-    // Both keys have 41 line breaks indented by at least 80 spaces.
-    expect(copied).toBeGreaterThan(2 * 41 * 80);
+    expect(copied).toBe(text.length);
   });
 
   it("tells scalar keys apart by their values before they become strings", () => {

@@ -86,7 +86,7 @@ export interface Pair {
 }
 
 interface Context {
-  copied?: (length: number) => void;
+  budget?: { used: number; add: (length: number) => void };
   anchors: Set<string>;
   indent: string;
   indentStep: string;
@@ -264,7 +264,7 @@ function write(node: Node, ctx: Context): string {
     let length = node.text.length;
     for (let i = node.text.indexOf("\n"); i !== -1; i = node.text.indexOf("\n", i + 1))
       length += ctx.indent.length;
-    ctx.copied!(length);
+    ctx.budget!.add(length);
     return node.text.replaceAll("\n", `\n${ctx.indent}`);
   }
   if (node.source !== undefined) {
@@ -329,6 +329,8 @@ function collection(node: Node, ctx: Context): string {
   const items = (node.seq ?? node.map)!;
   const isMap = !node.seq;
   const [start, end] = isMap ? "{}" : "[]";
+  const { budget } = ctx;
+  budget?.add(2); // Opening and closing delimiters.
   if (!items.length) return start! + end!;
   const flow = ctx.inFlow ?? node.flow;
   const { indent, indentStep, options } = ctx;
@@ -340,6 +342,7 @@ function collection(node: Node, ctx: Context): string {
   let width = 2;
   let newline = false;
   const lines = items.map((it, i) => {
+    const before = budget?.used;
     let text = isMap ? stringifyPair(it as Pair, itemCtx) : write(it as Node, itemCtx);
     if (!flow) return (isMap ? "" : "- ") + text;
     newline ||= text.includes("\n");
@@ -351,13 +354,21 @@ function collection(node: Node, ctx: Context): string {
       newline = true;
       text += ",";
     }
+    // Nested collections and preformatted keys already charged their text.
+    if (budget) budget.add(text.length - (budget.used - before!));
     width += text.length + 2;
     return text;
   });
   if (!flow) return lines.join(`\n${indent}`);
   if (!newline && !(options.lineWidth > 0 && width > options.lineWidth)) {
     const pad = options.flowCollectionPadding ? " " : "";
+    budget?.add(2 * pad.length + lines.length - 1);
     return `${start}${pad}${lines.join(" ")}${pad}${end}`;
+  }
+  if (budget) {
+    let extra = 1 + indent.length;
+    for (const line of lines) extra += line ? 1 + indentStep.length + indent.length : 1;
+    budget.add(extra);
   }
   return (
     start +
@@ -684,14 +695,20 @@ function consumeMoreIndentedLines(text: string, i: number, indent: number): numb
 /**
  * A collection key as yaml writes it into a JS object: in flow style. A nested
  * collection key keeps its formatting, as
- * quoting it again at each level would double its escapes. `copied` takes the
- * length of each one before it's copied in.
+ * quoting it again at each level would double its escapes. Charge the
+ * formatted output incrementally before joining each collection.
  */
 export function stringifyKey(key: unknown, copied: (length: number) => void): string {
   if (key instanceof Date || key instanceof Uint8Array) return String(key);
   const node = createNode(key, { ...builder({}, []), inKey: true });
   const ctx = context({}, schemas.core!);
-  ctx.copied = copied;
+  ctx.budget = {
+    used: 0,
+    add(length) {
+      copied(length);
+      this.used += length;
+    },
+  };
   ctx.inFlow = true;
   return isCollection(node) ? collection(node, ctx) : write(node, ctx);
 }
