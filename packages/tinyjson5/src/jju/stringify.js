@@ -1,27 +1,13 @@
 // jju 1.4.0's lib/stringify.js (MIT, Copyright (c) 2013 Alex Kocharin), unchanged
-// but for imports in place of require(), the exports at the end, and changes
-// marked "tinyjson5": faster ways through plain keys and strings, and
-// assignments that fail silently, as in sloppy mode.
+// but for imports in place of require(), an export in place of module.exports,
+// a Function#name shim for IE left out, and changes marked "tinyjson5": faster
+// ways through plain keys and strings, and assignments that fail silently, as
+// in sloppy mode.
 import * as Uni from './unicode.js'
 import { sloppySet } from './sloppy.js'
-const module = { exports: {} }
 
 
 
-
-// Fix Function#name on browsers that do not support it (IE)
-// http://stackoverflow.com/questions/6903762/function-name-not-supported-in-ie
-if (!(function f(){}).name) {
-  Object.defineProperty((function(){}).constructor.prototype, 'name', {
-    get: function() {
-      var name = this.toString().match(/^\s*function\s*(\S*)\s*\(/)[1]
-      // For better performance only parse once, and then cache the
-      // result through a new accessor for repeated access.
-      Object.defineProperty(this, 'name', { value: name })
-      return name
-    }
-  })
-}
 
 var special_chars = {
   0: '\\0', // this is not an octal literal
@@ -345,7 +331,7 @@ function _stringify(object, options, recursiveLvl, currentKey) {
  * replacer - function or array
  * space - boolean or number or string
  */
-module.exports.stringify = function stringifyJSON(object, options, _space) {
+function stringifyJSON(object, options, _space) {
   // support legacy syntax
   if (typeof(options) === 'function' || Array.isArray(options)) {
     options = {
@@ -400,5 +386,4 @@ module.exports.stringify = function stringifyJSON(object, options, _space) {
 }
 
 
-const exported_stringify = module.exports.stringify
-export { exported_stringify as stringify }
+export { stringifyJSON as stringify }
