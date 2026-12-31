@@ -85,6 +85,8 @@ const blank = (ch: string | undefined) => ch === " " || ch === "\t" || ch === "\
 function reading(token: string) {
   // What each pattern starts with.
   if (!/^[-+.\deEnoyNOY]/.test(token)) return;
+  // Every reader and tinyaml read a JSON number as a number.
+  if (/^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(token)) return;
   for (const [kind, [name, fix]] of KINDS.entries()) {
     const readers = READERS.filter(([, patterns]) => patterns[kind]?.test(token));
     if (readers.length) return { name, fix, readers: readers.map(([reader]) => reader) };
