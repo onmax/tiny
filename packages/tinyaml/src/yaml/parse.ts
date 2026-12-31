@@ -209,6 +209,7 @@ const short = (tag: string) =>
 interface Anchor {
   seen: number;
   minimum?: number;
+  stable?: boolean;
   mapping: object | undefined;
   count: number;
   weight: number;
@@ -261,9 +262,16 @@ function aliasCounter(
     }
     return a.minimum ?? 0;
   };
+  // A zero remains final if all the aliases that contributed to it
+  // already had final weights. Recursive references may still change.
+  let stable = true;
+  const weight = (a: Anchor) => {
+    if (!a.stable) stable = false;
+    return a.count * a.weight;
+  };
   const weigh = (anchor: Anchor, lower?: Anchor): number =>
     anchor.aliases.reduce(
-      (most, [a]) => Math.max(most, lower ? minimum(a, lower) : a.count * a.weight),
+      (most, [a]) => Math.max(most, lower ? minimum(a, lower) : weight(a)),
       anchor.kids.reduce((most, a) => Math.max(most, weigh(a, lower)), +anchor.leaf),
     );
   const check = (upTo = read.length, closed?: boolean) => {
@@ -273,7 +281,11 @@ function aliasCounter(
       done++;
       if (!max) why = "Alias resolution is disabled";
       else {
-        anchor.weight ||= weigh(anchor);
+        if (!anchor.stable) {
+          stable = true;
+          anchor.weight = weigh(anchor);
+          anchor.stable = !!anchor.weight || stable;
+        }
         if (++anchor.count * anchor.weight > max) why = excessive;
       }
     }
@@ -375,19 +387,22 @@ function merger(
   NonNullable<Engine["anchor"]>,
   NonNullable<Engine["merge"]>,
   WeakSet<object>,
-  (source: unknown) => boolean,
+  (sources: unknown[]) => unknown[],
 ] {
   // When each anchored node opened and closed, and its anchor, which names
   // the node's latest copy.
   const nodes = new WeakMap<object, [number, number, { name: string; value: unknown }?]>();
   const scalars = new WeakSet<object>();
   // yaml's !!omap is a sequence.
-  const mergeable = (source: unknown) =>
+  const mergeable = (source: unknown): source is object =>
     !!source &&
     typeof source === "object" &&
     !Array.isArray(source) &&
     !scalars.has(source) &&
     !(source instanceof Map);
+  // Keep one invalid source for the deferred error and omit empty maps.
+  // An open mapping can still gain keys, and an open list can grow.
+  const lists = new WeakMap<unknown[], [number, unknown[]]>();
   let clock = 0;
   return [
     (name, _, value, starts) => {
@@ -402,8 +417,8 @@ function merger(
         reject();
         return {};
       }
-      const [from, to] = nodes.get(source as object) ?? [];
-      if (from === undefined && !written.has(source as object)) return source;
+      const [from, to] = nodes.get(source) ?? [];
+      if (from === undefined && !written.has(source)) return source;
       const copies = new Map<object, any>();
       const copy = (value: unknown): unknown => {
         if (from === undefined || !value || typeof value !== "object" || scalars.has(value))
@@ -443,14 +458,25 @@ function merger(
       };
       // Where keys share a name, as 1 and "1" do, the first one wins.
       const out = {};
-      for (const [k, v] of entries(source as object, mergeable)) {
+      for (const [k, v] of entries(source, mergeable)) {
         const value = copy(v);
         if (!Object.hasOwn(out, String(k))) define(out, String(k), value);
       }
       return out;
     },
     scalars,
-    mergeable,
+    (sources) => {
+      const cached = lists.get(sources);
+      if (cached && cached[0] === sources.length) return cached[1];
+      let invalid = false;
+      const work = sources.filter((source) => {
+        if (!mergeable(source)) return !invalid && (invalid = true);
+        if (nodes.get(source)?.[1] === Infinity || written.has(source)) return true;
+        return Object.keys(source).length > 0;
+      });
+      lists.set(sources, [sources.length, work]);
+      return work;
+    },
   ];
 }
 
@@ -504,8 +530,8 @@ function engine(options: ParseOptions, version: unknown, raw: ParseOptions): Eng
   const unmergeable = () =>
     later.push([new Error(MESSAGES[E.MERGE_SOURCE]), at(), reads(), merging]);
   let exceeded = false;
-  const rejected = new WeakMap<unknown[], number>();
-  const [track, merge, scalars, mergeable] = merger((value, copy) => {
+  let committed = 0;
+  const [track, merge, scalars, select] = merger((value, copy) => {
     const u = used.get(value);
     if (!copy) use(u);
     else if (u) used.set(copy, Object.assign(u, [copy, 1]));
@@ -614,19 +640,9 @@ function engine(options: ParseOptions, version: unknown, raw: ParseOptions): Eng
       merging = map;
       // Preserve the pair for tag validation, but skip both conversion
       // and iteration of a sequence once the alias error is inevitable.
-      if (!pendingTags.size) exceeded ||= !!check(undefined, true);
+      exceeded ||= !!check(pendingTags.size ? committed : undefined, true);
       pairsOf(map).push([MERGE, exceeded && value ? {} : value, "<<"]);
-      if (exceeded) return false;
-      // A sequence of empty arrays has zero alias weight. Report one error
-      // per pair so a tag can discard it, without revisiting every source.
-      if (Array.isArray(value) && value.length) {
-        if (rejected.get(value) === value.length || !value.some(mergeable)) {
-          rejected.set(value, value.length);
-          unmergeable();
-          return false;
-        }
-      }
-      return true;
+      return exceeded ? [] : Array.isArray(value) ? select(value) : [value];
     },
     merge,
     // yaml reads on to the end of the second document, and then rejects
@@ -727,7 +743,10 @@ function engine(options: ParseOptions, version: unknown, raw: ParseOptions): Eng
       return value;
     },
     startTag(name, span) {
-      if (custom.some((t) => t.tag === name)) pendingTags.add(span);
+      if (custom.some((t) => t.tag === name)) {
+        if (!pendingTags.size) committed = reads();
+        pendingTags.add(span);
+      }
     },
     explicit(value, name, kind, _, span) {
       if (span) pendingTags.delete(span);
@@ -741,7 +760,7 @@ function engine(options: ParseOptions, version: unknown, raw: ParseOptions): Eng
         // yaml merges a `<<` item of its !!pairs, which has nothing to merge.
         if (found === known[3] && merges.at(-1)! > span![1] && (value as unknown[]).includes("<<"))
           unmergeable();
-        if (found) return resolve(found, toNode(value), span);
+        if (found) return resolve(found, toNode(value, known.includes(found)), span);
         if (kt) {
           here(
             "BAD_COLLECTION_TYPE",

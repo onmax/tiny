@@ -110,6 +110,16 @@ const SHAPES: [string, (n: number) => string, (string[] | Record<string, Read>)?
     2_000,
   ],
   [
+    "reusing zero-weight aliases in a merge",
+    (n) => `a: &a []\ns: &s [${"*a, ".repeat(n)}]\nb:\n${"  - <<: *s\n".repeat(n)}`,
+    { "tinyaml/yaml": (text) => yaml.parse(text, { merge: true, maxAliasCount: 2 }) },
+  ],
+  [
+    "reusing invalid merge sources mixed with empty mappings in pairs",
+    (n) => `s: &s [${"[], {}, ".repeat(n)}]\nb:\n${"  - !!pairs [{<<: *s}]\n".repeat(n)}`,
+    { "tinyaml/yaml": (text) => yaml.parse(text, { merge: true, maxAliasCount: 2 }) },
+  ],
+  [
     "reusing a sequence of invalid zero-weight merge sources",
     (n) => `sources: &s [${"[], ".repeat(n)}]\nb:\n${"  - <<: *s\n".repeat(n)}`,
     { "tinyaml/yaml": (text) => yaml.parse(text, { merge: true, maxAliasCount: 2 }) },
@@ -126,7 +136,7 @@ const SHAPES: [string, (n: number) => string, (string[] | Record<string, Read>)?
     "merging inside custom tags after exceeding the alias limit",
     (n) => {
       const keys = Array.from({ length: n }, (_, i) => `k${i}: 1`).join(", ");
-      return `a: &a {${keys}}\nb: [{<<: *a}, {<<: *a}]\nc:\n${"  - !x [{<<: *a}]\n".repeat(n)}`;
+      return `a: &a {${keys}}\nb: [*a, *a]\nc:\n${"  - !x [{<<: *a}]\n".repeat(n)}`;
     },
     {
       "tinyaml/yaml": (text) =>

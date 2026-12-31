@@ -114,8 +114,8 @@ export interface Engine {
    * anchor it hasn't read.
    */
   anchor?: ((name: string, depth: number, value?: unknown, starts?: boolean) => void) | undefined;
-  /** In yaml mode, record the pair and decide whether to visit its sources. */
-  startMerge?: ((map: Record<string, unknown>, value: unknown) => boolean) | undefined;
+  /** In yaml mode, record the pair and select the sources to visit. */
+  startMerge?: ((map: Record<string, unknown>, value: unknown) => unknown[]) | undefined;
   /**
    * What a `<<` merges the keys of in place of `source`, read only in `js5`
    * and `yaml` mode, called on each source of the `<<` in `map` whose value
@@ -1285,11 +1285,11 @@ function setKey(
     const end = pos;
     // js-yaml 5 points at the `<<` for what's wrong with what it merges.
     if (js5) pos = at;
-    const sources = Array.isArray(value) && !(js5 && engine.mapping?.(value)) ? value : [value];
+    let sources = Array.isArray(value) && !(js5 && engine.mapping?.(value)) ? value : [value];
     if ((js5 || mergeSize) && sources.length > 100) fail(E.MERGE_SIZE);
     let keys = overridable.get(map);
     if (!keys) overridable.set(map, (keys = new Set()));
-    if (yaml && engine.startMerge?.(map, value) === false) return map;
+    if (yaml && engine.startMerge) sources = engine.startMerge(map, value);
     // Merging a mapping again adds nothing, and std and yamljs have no cap
     // that would count it.
     for (let source of repeats || first ? new Set(sources) : sources) {

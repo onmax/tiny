@@ -147,7 +147,11 @@ export class YAMLMap extends Collection {
 }
 
 /** `value` as a node, with each object in it as one node. */
-export function toNode(value: unknown, nodes = new Map<unknown, Scalar | Collection>()): any {
+export function toNode(
+  value: unknown,
+  builtin = false,
+  nodes = new Map<unknown, Scalar | Collection>(),
+): any {
   let node = nodes.get(value);
   if (node) return node;
   const seq = Array.isArray(value);
@@ -155,13 +159,14 @@ export function toNode(value: unknown, nodes = new Map<unknown, Scalar | Collect
   const out = seq ? new YAMLSeq(value) : new YAMLMap(value as object);
   nodes.set(value, out);
   out.items = seq
-    ? value.map((v) => toNode(v, nodes))
+    ? value.map((v) => toNode(v, builtin, nodes))
     : (written.get(value as object) ?? Object.entries(value as object)).map(
         ([k, v, name = k as string, bare]) =>
           // yaml's merge key is a new symbol each time.
           new Pair(
-            k === MERGE ? new Scalar(Symbol("<<")) : toNode(k, nodes),
-            bare ? null : toNode(v, nodes),
+            k === MERGE ? new Scalar(Symbol("<<")) : toNode(k, builtin, nodes),
+            // Built-in tags only need the raw merge value, even for !!omap.
+            bare ? null : builtin && k === MERGE ? new Scalar(v) : toNode(v, builtin, nodes),
             name,
           ),
       );
