@@ -252,9 +252,18 @@ function aliasCounter(
     Array.isArray(value)
       ? value.some(hasLeaf)
       : Object.getPrototypeOf(value) !== Object.prototype || Object.keys(value).length > 0;
-  const weigh = (anchor: Anchor, lower = false): number =>
+  // An alias may be read before its open mapping gets its first key.
+  // Keep the mapping live through indirect aliases until it has a pair.
+  const minimum = (a: Anchor, owner: Anchor) => {
+    if (!a.minimum && a.mapping) {
+      if (Object.keys(a.mapping).length) a.minimum = 1;
+      else if (a.depth >= 0 || !owner.mapping) owner.mapping = a.mapping;
+    }
+    return a.minimum ?? 0;
+  };
+  const weigh = (anchor: Anchor, lower?: Anchor): number =>
     anchor.aliases.reduce(
-      (most, [a]) => Math.max(most, lower ? (a.minimum ?? 0) : a.count * a.weight),
+      (most, [a]) => Math.max(most, lower ? minimum(a, lower) : a.count * a.weight),
       anchor.kids.reduce((most, a) => Math.max(most, weigh(a, lower)), +anchor.leaf),
     );
   const check = (upTo = read.length, closed?: boolean) => {
@@ -277,9 +286,8 @@ function aliasCounter(
         const [a] = read[seen++]!;
         // A sequence can contain only aliases. Use the minimum weights
         // established by earlier reads without advancing the ordered check.
-        if (a.depth < 0) a.minimum ??= weigh(a, true);
-        else if (a.mapping && !a.minimum && Object.keys(a.mapping).length) a.minimum = 1;
-        if (++a.seen > max && a.minimum) exceeded = true;
+        if (a.depth < 0) a.minimum ??= weigh(a, a);
+        if (++a.seen > max && minimum(a, a)) exceeded = true;
       }
       if (exceeded) return excessive;
     }
@@ -363,7 +371,12 @@ function entries(
 function merger(
   note: (value: object, copy?: object) => void,
   reject: () => void,
-): [NonNullable<Engine["anchor"]>, NonNullable<Engine["merge"]>, WeakSet<object>] {
+): [
+  NonNullable<Engine["anchor"]>,
+  NonNullable<Engine["merge"]>,
+  WeakSet<object>,
+  (source: unknown) => boolean,
+] {
   // When each anchored node opened and closed, and its anchor, which names
   // the node's latest copy.
   const nodes = new WeakMap<object, [number, number, { name: string; value: unknown }?]>();
@@ -437,6 +450,7 @@ function merger(
       return out;
     },
     scalars,
+    mergeable,
   ];
 }
 
@@ -489,8 +503,9 @@ function engine(options: ParseOptions, version: unknown, raw: ParseOptions): Eng
   );
   const unmergeable = () =>
     later.push([new Error(MESSAGES[E.MERGE_SOURCE]), at(), reads(), merging]);
-  const over = () => !pendingTags.size && !!check(undefined, true);
-  const [track, merge, scalars] = merger((value, copy) => {
+  let exceeded = false;
+  const rejected = new WeakMap<unknown[], number>();
+  const [track, merge, scalars, mergeable] = merger((value, copy) => {
     const u = used.get(value);
     if (!copy) use(u);
     else if (u) used.set(copy, Object.assign(u, [copy, 1]));
@@ -599,9 +614,19 @@ function engine(options: ParseOptions, version: unknown, raw: ParseOptions): Eng
       merging = map;
       // Preserve the pair for tag validation, but skip both conversion
       // and iteration of a sequence once the alias error is inevitable.
-      const skip = over();
-      pairsOf(map).push([MERGE, skip && value ? {} : value, "<<"]);
-      return !skip;
+      if (!pendingTags.size) exceeded ||= !!check(undefined, true);
+      pairsOf(map).push([MERGE, exceeded && value ? {} : value, "<<"]);
+      if (exceeded) return false;
+      // A sequence of empty arrays has zero alias weight. Report one error
+      // per pair so a tag can discard it, without revisiting every source.
+      if (Array.isArray(value) && value.length) {
+        if (rejected.get(value) === value.length || !value.some(mergeable)) {
+          rejected.set(value, value.length);
+          unmergeable();
+          return false;
+        }
+      }
+      return true;
     },
     merge,
     // yaml reads on to the end of the second document, and then rejects

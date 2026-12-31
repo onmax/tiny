@@ -109,6 +109,34 @@ const SHAPES: [string, (n: number) => string, (string[] | Record<string, Read>)?
     ["tinyaml/yaml"],
     2_000,
   ],
+  [
+    "reusing a sequence of invalid zero-weight merge sources",
+    (n) => `sources: &s [${"[], ".repeat(n)}]\nb:\n${"  - <<: *s\n".repeat(n)}`,
+    { "tinyaml/yaml": (text) => yaml.parse(text, { merge: true, maxAliasCount: 2 }) },
+  ],
+  [
+    "merging an indirect alias first read before its mapping has keys",
+    (n) => {
+      const keys = Array.from({ length: n }, (_, i) => `k${i}: 1`).join("\n");
+      return `&root\nfirst: {sources: &s [*root], <<: []}\n${keys}\nb:\n${"  - <<: *s\n".repeat(n)}`;
+    },
+    { "tinyaml/yaml": (text) => yaml.parse(text, { merge: true, maxAliasCount: 2 }) },
+  ],
+  [
+    "merging inside custom tags after exceeding the alias limit",
+    (n) => {
+      const keys = Array.from({ length: n }, (_, i) => `k${i}: 1`).join(", ");
+      return `a: &a {${keys}}\nb: [{<<: *a}, {<<: *a}]\nc:\n${"  - !x [{<<: *a}]\n".repeat(n)}`;
+    },
+    {
+      "tinyaml/yaml": (text) =>
+        yaml.parse(text, {
+          merge: true,
+          maxAliasCount: 2,
+          customTags: [{ tag: "!x", collection: "seq", resolve: () => 1 }],
+        }),
+    },
+  ],
   ...[true, false].map((indirect): (typeof SHAPES)[number] => [
     indirect
       ? "merging aliases through a sequence after a recursive alias"
