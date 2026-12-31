@@ -1,6 +1,7 @@
 import * as yaml from "yaml";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import YAML, { parse, YAMLError, YAMLParseError, YAMLWarning } from "../../src/yaml/index.ts";
+import { stringifyKey } from "../../src/yaml/stringify.ts";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -495,6 +496,63 @@ describe("parse", () => {
     // Quoting each key in the next made this one's text 2 ** 200 long.
     const [key] = Object.keys(parse(`${"? ".repeat(200)}a`));
     expect(key!.length).toBeLessThan(1e6);
+  });
+
+  it("rejects collection keys nested deep enough to fill the heap", () => {
+    warnings();
+    const code = (input: string) => {
+      try {
+        parse(input);
+      } catch (error) {
+        expect(error).toBeInstanceOf(YAMLParseError);
+        return (error as YAMLParseError).code;
+      }
+    };
+    // Each level holds the text of every level inside it: 1,500 levels, 3 KB
+    // of input, took over 4 GB.
+    for (const [open, close] of [
+      ["? ", ""],
+      ["? - ", ""],
+      ["{", ": 1}"],
+    ]) {
+      const nest = (n: number) => `${open!.repeat(n)}a${close!.repeat(n)}`;
+      expect(code(nest(150)), open).toBeUndefined();
+      expect(code(nest(450)), open).toBe("RESOURCE_EXHAUSTION");
+      expect(code(nest(1500)), open).toBe("RESOURCE_EXHAUSTION");
+    }
+    // Many keys in a row add up like one deeper key.
+    const row = (n: number) =>
+      Array.from({ length: n }, (_, i) => `${"? - ".repeat(80)}a${i}\n`).join("");
+    expect(code(row(4))).toBeUndefined();
+    expect(code(row(40))).toBe("RESOURCE_EXHAUSTION");
+    // One key that nests only values copies no other.
+    const wide = `? ${"[".repeat(400)}a${"]".repeat(400)}\n: 1\n`;
+    expect(code(wide)).toBeUndefined();
+  });
+
+  it("charges indentation for each multiline key inside nested sequences", () => {
+    warnings();
+    const maps = parse(`- {[${"a,".repeat(40)}]: 1}\n`.repeat(2));
+    let key: unknown = maps;
+    for (let i = 0; i < 20; i++) key = [key];
+    let copied = 0;
+    const text = stringifyKey(key, (length) => {
+      copied += length;
+    });
+    expect(copied).toBe(text.length);
+  });
+
+  it("reserves scalar indentation before expanding multiline keys", () => {
+    for (const prefix of ["a", "#", "\0"]) {
+      let key: unknown = prefix + "\na".repeat(1000);
+      for (let i = 0; i < 100; i++) key = [key];
+      const stop = new Error("budget exhausted");
+      expect(() =>
+        stringifyKey(key, (length) => {
+          if (length === 400) throw stop;
+        }),
+      ).toThrow(stop);
+    }
   });
 
   it("tells scalar keys apart by their values before they become strings", () => {

@@ -86,6 +86,7 @@ export interface Pair {
 }
 
 interface Context {
+  budget?: { used: number; add: (length: number) => void };
   anchors: Set<string>;
   indent: string;
   indentStep: string;
@@ -169,14 +170,13 @@ function createNode(value: any, b: Builder): Node {
       // with the same spelling. Keep both pairs in their original order.
       const pairs = b.inKey && written.get(value);
       if (pairs && pairs.some(([k]) => k === Object(k))) {
-        for (const [k, item, name] of pairs)
+        for (const [k, item, name] of pairs) {
+          const text = k === Object(k) && !(k instanceof Date || k instanceof Uint8Array);
           node.map.push({
-            key:
-              k === Object(k) && !(k instanceof Date || k instanceof Uint8Array)
-                ? new Node({ text: name })
-                : createNode(name, b),
+            key: text ? new Node({ text: name }) : createNode(name, b),
             value: createNode(item, b),
           });
+        }
         return node;
       }
       for (const key of value instanceof Map ? value.keys() : Object.keys(value)) {
@@ -259,7 +259,14 @@ function checkAnchor(anchor: string): void {
 }
 
 function write(node: Node, ctx: Context): string {
-  if (node.text) return node.text.replaceAll("\n", `\n${ctx.indent}`);
+  if (node.text) {
+    // Charge the formatted copy before replaceAll allocates its indentation.
+    let length = node.text.length;
+    for (let i = node.text.indexOf("\n"); i !== -1; i = node.text.indexOf("\n", i + 1))
+      length += ctx.indent.length;
+    ctx.budget!.add(length);
+    return node.text.replaceAll("\n", `\n${ctx.indent}`);
+  }
   if (node.source !== undefined) {
     const src = `*${node.source}`;
     checkAnchor(node.source);
@@ -322,6 +329,8 @@ function collection(node: Node, ctx: Context): string {
   const items = (node.seq ?? node.map)!;
   const isMap = !node.seq;
   const [start, end] = isMap ? "{}" : "[]";
+  const { budget } = ctx;
+  budget?.add(2); // Opening and closing delimiters.
   if (!items.length) return start! + end!;
   const flow = ctx.inFlow ?? node.flow;
   const { indent, indentStep, options } = ctx;
@@ -333,6 +342,7 @@ function collection(node: Node, ctx: Context): string {
   let width = 2;
   let newline = false;
   const lines = items.map((it, i) => {
+    const before = budget?.used;
     let text = isMap ? stringifyPair(it as Pair, itemCtx) : write(it as Node, itemCtx);
     if (!flow) return (isMap ? "" : "- ") + text;
     newline ||= text.includes("\n");
@@ -344,13 +354,21 @@ function collection(node: Node, ctx: Context): string {
       newline = true;
       text += ",";
     }
+    // Nested collections and preformatted keys already charged their text.
+    if (budget) budget.add(text.length - (budget.used - before!));
     width += text.length + 2;
     return text;
   });
   if (!flow) return lines.join(`\n${indent}`);
   if (!newline && !(options.lineWidth > 0 && width > options.lineWidth)) {
     const pad = options.flowCollectionPadding ? " " : "";
+    budget?.add(2 * pad.length + lines.length - 1);
     return `${start}${pad}${lines.join(" ")}${pad}${end}`;
+  }
+  if (budget) {
+    let extra = 1 + indent.length;
+    for (const line of lines) extra += line ? 1 + indentStep.length + indent.length : 1;
+    budget.add(extra);
   }
   return (
     start +
@@ -441,6 +459,7 @@ function doubleQuoted(value: string, ctx: Context): string {
     const after = json[offset + escape.length];
     const last = after === '"';
     const count = run.length / 2 - Number(last);
+    if (count) ctx.budget?.add(indent.length);
     return (
       prefix +
       (count ? "\n".repeat(count + 1) + indent + (after === " " ? "\\" : "") : "") +
@@ -448,6 +467,16 @@ function doubleQuoted(value: string, ctx: Context): string {
     );
   });
   return implicitKey ? str : fold(str, indent, FOLD_QUOTED, ctx);
+}
+
+// Reserve indentation before expanding line breaks. The enclosing collection
+// charges the rest of the scalar once its final length is known.
+function indentLines(value: string, indent: string, ctx: Context): string {
+  if (ctx.budget) {
+    const breaks = /\n+/g;
+    while (breaks.test(value)) ctx.budget.add(indent.length);
+  }
+  return value.replace(/\n+/g, `$&\n${indent}`);
 }
 
 function singleQuoted(value: string, ctx: Context): string {
@@ -458,7 +487,7 @@ function singleQuoted(value: string, ctx: Context): string {
   )
     return doubleQuoted(value, ctx);
   const indent = indentOf(value, ctx);
-  const res = `'${value.replace(/'/g, "''").replace(/\n+/g, `$&\n${indent}`)}'`;
+  const res = `'${indentLines(value.replace(/'/g, "''"), indent, ctx)}'`;
   return ctx.implicitKey ? res : fold(res, indent, FOLD_FLOW, ctx);
 }
 
@@ -545,7 +574,7 @@ function plainString(value: string, ctx: Context): string {
     if (indent === "") return blockString(value, ctx, true);
     if (implicitKey && indent === indentStep) return quoted(value, ctx);
   }
-  const str = multiline ? value.replace(/\n+/g, `$&\n${indent}`) : value;
+  const str = multiline ? indentLines(value, indent, ctx) : value;
   // Strings that would be read back as something else, like `true` or `42`.
   const test = (t: Tag) => t.default && t.tag !== STR && t.test?.test(str);
   if (ctx.tags.some(test) || ctx.compat?.some(test)) return quoted(value, ctx);
@@ -642,6 +671,7 @@ function fold(text: string, indent: string, mode: number, ctx: Context, literal?
   }
   if (overflow && literal) return "";
   if (folds.length === 0) return text;
+  ctx.budget?.add(folds.length * indent.length);
   let res = text.slice(0, folds[0]);
   for (let i = 0; i < folds.length; ++i) {
     const fold = folds[i]!;
@@ -677,12 +707,20 @@ function consumeMoreIndentedLines(text: string, i: number, indent: number): numb
 /**
  * A collection key as yaml writes it into a JS object: in flow style. A nested
  * collection key keeps its formatting, as
- * quoting it again at each level would double its escapes.
+ * quoting it again at each level would double its escapes. Charge the
+ * formatted output incrementally before joining each collection.
  */
-export function stringifyKey(key: unknown): string {
+export function stringifyKey(key: unknown, copied: (length: number) => void): string {
   if (key instanceof Date || key instanceof Uint8Array) return String(key);
   const node = createNode(key, { ...builder({}, []), inKey: true });
   const ctx = context({}, schemas.core!);
+  ctx.budget = {
+    used: 0,
+    add(length) {
+      copied(length);
+      this.used += length;
+    },
+  };
   ctx.inFlow = true;
   return isCollection(node) ? collection(node, ctx) : write(node, ctx);
 }
