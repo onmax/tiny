@@ -1076,6 +1076,54 @@ describe("parse", () => {
       ]);
     });
 
+    it("reports what comes before a merge past the alias limit, and after it, as yaml does", () => {
+      const merge = { merge: true, maxAliasCount: 2 };
+      const over = "a: &a {k: 1, j: 2}\nb: [{<<: *a}, {<<: *a}, {<<: *a}]\n";
+      const discarded = "a: &a {k: 1}\nb: !x [{<<: *a}, {<<: *a}, {<<: *a}]";
+      agree([
+        [over, merge],
+        [over, { merge: true, maxAliasCount: 0 }],
+        [over, { merge: true, maxAliasCount: 3 }],
+        [`c: {<<: 1}\n${over}`, merge],
+        [`${over}c: {<<: 1}`, merge],
+        [`${over}c: {<<: *a, k: 1, k: 2}`, merge],
+        [`${over}c: {<<: *a, k: 1}`, merge],
+        [`${over}c: !!set {<<: *a}`, merge],
+        // An alias to a mapping that's still open, whose weight isn't known.
+        ["&r {k: 1, a: [*r], b: {<<: &a {k: 1}}, c: {<<: *a}, d: {<<: *a}}", merge],
+        [discarded, tag("seq", () => 1, merge)],
+      ]);
+      // The aliases a tag discards don't count, and it gets the merged keys.
+      expect(
+        parse(
+          discarded,
+          tag("seq", (node) => node.toJSON(), merge),
+        ).b,
+      ).toEqual(Array(3).fill({ k: 1 }));
+    });
+
+    it("points warnings at tags in and around each other as yaml does", () => {
+      const seen = warnings();
+      for (const input of [
+        "- !a [b, !c d, !e {f: !g h}]\n- !i [!j k]\n",
+        "- !a [b,\r\n !c d,\r\n !e {f: !g h}]\r\n- !i [\r\n  !j k]\r\n",
+        "\uFEFF!a [b,\r\n !c d]\r\n",
+        "%FOO a  b \t # c\n%BAR\t \n---\n!a [!b c]",
+      ]) {
+        const told = (parse: Parse) => {
+          const from = seen().length;
+          parse(input, {});
+          return (seen().slice(from) as YAMLWarning[]).map(({ message, code, pos, linePos }) => ({
+            message,
+            code,
+            pos,
+            linePos,
+          }));
+        };
+        expect(told(parse), input).toEqual(told(yaml.parse));
+      }
+    });
+
     it("merges in a !!pairs item as in a mapping", () => {
       const merge = { merge: true };
       agree([

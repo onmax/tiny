@@ -216,17 +216,24 @@ interface Anchor {
   aliases: Read[];
   kids: Anchor[];
   parent: Anchor | undefined;
-  // Its collection's depth while it's open.
+  // Its collection's depth while it's open, then -1.
   depth: number;
   at: number;
 }
 type Read = [anchor: Anchor, at: number];
 
-// Also returns how many aliases are read, and a function that forgets those
-// read after `from`, where a collection a tag discards starts.
+// `check` with `closed` stops at an alias to a collection that's still open,
+// whose weight isn't known yet. Also returns how many aliases are read, and a
+// function that forgets those read after `from`, where a collection a tag
+// discards starts.
 function aliasCounter(
   max: number,
-): [Engine["anchor"], (upTo?: number) => string | undefined, () => number, (from: number) => void] {
+): [
+  Engine["anchor"],
+  (upTo?: number, closed?: boolean) => string | undefined,
+  () => number,
+  (from: number) => void,
+] {
   const anchors = new Map<string, Anchor>();
   const nodes = new Set<unknown>();
   const read: Read[] = [];
@@ -244,9 +251,11 @@ function aliasCounter(
       (most, [a]) => Math.max(most, a.count * a.weight),
       anchor.kids.reduce((most, a) => Math.max(most, weigh(a)), +anchor.leaf),
     );
-  const check = (upTo = read.length) => {
+  const check = (upTo = read.length, closed?: boolean) => {
     while (!why && done < upTo) {
-      const [anchor] = read[done++]!;
+      const [anchor] = read[done]!;
+      if (closed && anchor.depth >= 0) break;
+      done++;
       if (!max) why = "Alias resolution is disabled";
       else {
         anchor.weight ||= weigh(anchor);
@@ -254,7 +263,7 @@ function aliasCounter(
           why = "Excessive alias count indicates a resource exhaustion attack";
       }
     }
-    return why;
+    return done > upTo ? undefined : why;
   };
   return [
     max < 0
@@ -266,6 +275,7 @@ function aliasCounter(
             open?.aliases.push(r);
           } else if (!starts && open?.depth === depth + 1) {
             open.leaf = leafIn(value as object);
+            open.depth = -1;
             open = open.parent;
           } else {
             const anchor: Anchor = {
@@ -275,7 +285,7 @@ function aliasCounter(
               aliases: [],
               kids: [],
               parent: open,
-              depth,
+              depth: starts ? depth : -1,
               at: at(),
             };
             anchors.set(name, anchor);
@@ -291,8 +301,9 @@ function aliasCounter(
     (from) => {
       while (read.length > done && read.at(-1)![1] > from) read.pop();
       if (open) {
-        open.aliases = open.aliases.filter((r) => r[1] <= from);
-        open.kids = open.kids.filter((a) => a.at <= from);
+        const { aliases, kids } = open;
+        while (aliases.length && aliases.at(-1)![1] > from) aliases.pop();
+        while (kids.length && kids.at(-1)!.at > from) kids.pop();
       }
     },
   ];
@@ -324,10 +335,12 @@ function entries(
 // copy from then on. A node anchored after the mapping opened and before it
 // closed is in it; one anchored outside it is an alias. `note` hears of each
 // alias in it, and of each anchored node it copies, and `reject` of each
-// source that isn't a mapping, which then merges nothing.
+// source that isn't a mapping, which then merges nothing. Nor does one `over`
+// the alias limit, which the end of the input reports.
 function merger(
   note: (value: object, copy?: object) => void,
   reject: () => void,
+  over: () => boolean,
 ): [NonNullable<Engine["anchor"]>, NonNullable<Engine["merge"]>, WeakSet<object>] {
   // When each anchored node opened and closed, and its anchor, which names
   // the node's latest copy.
@@ -354,6 +367,7 @@ function merger(
         reject();
         return {};
       }
+      if (over()) return {};
       const [from, to] = nodes.get(source as object) ?? [];
       if (from === undefined && !written.has(source as object)) return source;
       const copies = new Map<object, any>();
@@ -448,13 +462,20 @@ function engine(options: ParseOptions, version: unknown, raw: ParseOptions): Eng
   // Where each `<<` that merges as a key ended, but was read as a value.
   const merges: number[] = [];
   const [count, check, reads, drop] = aliasCounter(limit);
+  // Whether every alias read counts: a custom collection tag may discard some.
+  // yaml's !!map and !!seq keep what they're on.
+  const final = tags.every((t) => !t.collection || t.tag === Y + t.collection || known.includes(t));
   const unmergeable = () =>
     later.push([new Error(MESSAGES[E.MERGE_SOURCE]), at(), reads(), merging]);
-  const [track, merge, scalars] = merger((value, copy) => {
-    const u = used.get(value);
-    if (!copy) use(u);
-    else if (u) used.set(copy, Object.assign(u, [copy, 1]));
-  }, unmergeable);
+  const [track, merge, scalars] = merger(
+    (value, copy) => {
+      const u = used.get(value);
+      if (!copy) use(u);
+      else if (u) used.set(copy, Object.assign(u, [copy, 1]));
+    },
+    unmergeable,
+    () => final && !!check(undefined, true),
+  );
   // yaml reports a tag's error on the tag, or on a plain scalar without one.
   const resolve = (type: Tag, input: unknown, span?: Span): unknown => {
     const onError = (message: string) =>
@@ -719,7 +740,7 @@ function engine(options: ParseOptions, version: unknown, raw: ParseOptions): Eng
       const { buffer, position } = mark;
       const version = code === E.YAML_UNSUPPORTED;
       const start = buffer.lastIndexOf("\n", position - 2) + 1;
-      const end = start + /^[^\n]*?(?=[ \t]*(?:[ \t]#|\n))/.exec(buffer.slice(start))![0].length;
+      const end = start + buffer.slice(start).search(/(?<![ \t])[ \t]*(?:[ \t]#|\n)/);
       const message = version
         ? `Unsupported YAML version ${buffer.slice(start + 5, end).trim()}`
         : `Unknown directive %${reason}`;
@@ -816,7 +837,9 @@ export function parse(src: string, reviver?: Reviver | ParseOptions, options?: P
         if (opened > 1 && !LONE.test(src)) {
           if (
             !second.directives &&
-            /^(?:---)?(?:\s|[!&]\S*|#.*)*[\]}]/.test(second.buffer.slice(second.position))
+            /(?:---)?(?:(?:[!&][^\s#]*)?(?:\s|#.*$))*(?:[!&][^\s#]*)?(?:#.*)?[\]}]/my.test(
+              second.buffer.slice(second.position),
+            )
           )
             warnings.length = kept;
           else throw multiple();
