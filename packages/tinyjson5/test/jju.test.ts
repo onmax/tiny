@@ -89,6 +89,7 @@ describe("jju", () => {
       { new: 0, a: { x: 2, y: 3 }, c: [4], d: { e: [] } },
     ],
     ["values that get longer and shorter", "[[1, 2], 3, {a: 1}, 4]", [1, [2, 3], 4, { b: 5 }, 6]],
+    ["adding a key to an empty multiline object", "{\n  }", { a: 1 }],
     ["repeated keys", "{a: 1, b: 2, a: 3, c: 4}", { a: 5, b: 2, c: 6 }],
     [
       "a repeated key after a longer replacement",
@@ -124,6 +125,25 @@ describe("jju", () => {
     );
   });
 
+  it.each([
+    ["values that get longer", { a: [1] }],
+    ["values that get longer, with keys to add", { a: [1], b: 1 }],
+  ])("updates %s in less time than jju", (_, item) => {
+    const object = (value: object) =>
+      Object.fromEntries(Array.from({ length: 1000 }, (_, i) => [`k${i}`, value]));
+    const [text, value] = [JSON.stringify(object({ a: 1 }), null, 2), object(item)];
+    const time = (api: typeof ours) => {
+      const start = process.cpuUsage();
+      const result = api.update(text, value);
+      const { user, system } = process.cpuUsage(start);
+      return [result, user + system] as const;
+    };
+    const runs = [time(ours), time(ours), time(ours)];
+    const [expected, limit] = time(theirs as typeof ours);
+    expect(runs[0]![0]).toBe(expected);
+    expect(Math.min(...runs.map(([, took]) => took))).toBeLessThan(limit);
+  });
+
   // Quadratic work takes 256 times as long on 16 times the input, linear 16.
   it.each([
     [
@@ -136,13 +156,33 @@ describe("jju", () => {
         return () => ours.update(text, value);
       },
     ],
+    ...(
+      [
+        ["replacing every scalar with an array", 1, [1]],
+        ["growing values and adding keys", { a: 1 }, { a: [1], b: 1 }],
+        ["growing values and deleting keys", { a: 1, b: 1 }, { a: [1] }],
+      ] as const
+    ).map(
+      ([name, before, after]) =>
+        [
+          name,
+          500,
+          (n: number) => {
+            const object = (value: unknown) =>
+              Object.fromEntries(Array.from({ length: n }, (_, i) => [`k${i}`, value]));
+            const [text, value] = [JSON.stringify(object(before), null, 2), object(after)];
+            return () => ours.update(text, value);
+          },
+        ] as const,
+    ),
     [
-      "replacing every scalar with an array",
+      "editing siblings after a nested numeric key collision",
       500,
       (n: number) => {
-        const object = (value: number | number[]) =>
+        const object = (value: object) =>
           Object.fromEntries(Array.from({ length: n }, (_, i) => [`k${i}`, value]));
-        const [text, value] = [JSON.stringify(object(1), null, 2), object([1])];
+        const text = JSON.stringify({ first: { "1": 1, "01": 2 }, ...object({ a: 1 }) });
+        const value = { first: { "1": 3, "01": 2 }, ...object({ a: [1], b: 1 }) };
         return () => ours.update(text, value);
       },
     ],
