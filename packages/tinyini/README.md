@@ -12,7 +12,7 @@
 
 <!-- /automd -->
 
-**INI for JavaScript in 1.3 KiB.** No dependencies, 2 to 3 times faster than ini, and values come back as they were written: `stringify` quotes whatever `parse` would read differently.
+**INI for JavaScript in 1.4 KiB.** No dependencies, 2 to 3 times faster than ini, and values come back as they were written: `stringify` quotes whatever `parse` would read differently.
 
 Already on ini or @one-ini/wasm? Change one import and keep your code:
 
@@ -27,13 +27,13 @@ tinyini ships drop-in replacements for ini 7 (and 4.1.3 to 6), ini 2, ini 1.3.8,
 
 | You use             | Switch to              |     Size, gzip |       Parses | Stringifies |
 | ------------------- | ---------------------- | -------------: | -----------: | ----------: |
-| ini 7.0.0           | `tinyini/ini`          |  1.6 → 1.5 KiB |  1.8× faster | 2.9× faster |
+| ini 7.0.0           | `tinyini/ini`          |  1.6 → 1.6 KiB |  1.8× faster | 2.9× faster |
 | ini 2.0.0           | `tinyini/ini-v2`       |  1.4 → 1.4 KiB |  1.6× faster | 1.6× faster |
 | ini 1.3.8           | `tinyini/ini-v1`       |  1.4 → 1.4 KiB |  1.6× faster | 1.7× faster |
 | @one-ini/wasm 0.2.1 | `tinyini/one-ini`      | 36.0 → 1.7 KiB | 12.4× faster |           — |
 | @one-ini/wasm 0.1.1 | `tinyini/one-ini-v0.1` | 32.3 → 1.7 KiB | 12.1× faster |           — |
 
-The root `tinyini` API is 1.3 KiB against 1.6 KiB for ini 7.0.0. It parses 2.4× faster than ini 7.0.0 and stringifies 3.5× faster.
+The root `tinyini` API is 1.4 KiB against 1.6 KiB for ini 7.0.0. It parses 2.4× faster than ini 7.0.0 and stringifies 3.5× faster.
 
 Size is the minified bundle, gzipped. Speed is the median time to parse and stringify the large benchmark file. @one-ini/wasm's size adds its .wasm file, gzipped, and its speed is parse_to_uint32array on a 100 KB .editorconfig. Measured on Apple M4, Node 26.13.0.
 
@@ -112,9 +112,9 @@ Each subpath exports the functions of the library it replaces, so switching is a
 
 | Library                   | Change the import to     | Size, gzip      | Its own tests on tinyini                    |
 | ------------------------- | ------------------------ | --------------- | ------------------------------------------- |
-| ini 4.1.3 to 7.0.0        | `"tinyini/ini"`          | 1.64 → 1.53 KiB | 40 of 40 pass                               |
-| ini 2.0.0, 3.x and 4.0.0  | `"tinyini/ini-v2"`       | 1.40 → 1.36 KiB | 60 of 60 pass (2.0.0's and 4.0.0's)         |
-| ini 1.3.8                 | `"tinyini/ini-v1"`       | 1.40 → 1.37 KiB | 30 of 30 pass                               |
+| ini 4.1.3 to 7.0.0        | `"tinyini/ini"`          | 1.64 → 1.55 KiB | 40 of 40 pass                               |
+| ini 2.0.0, 3.x and 4.0.0  | `"tinyini/ini-v2"`       | 1.40 → 1.38 KiB | 60 of 60 pass (2.0.0's and 4.0.0's)         |
+| ini 1.3.8                 | `"tinyini/ini-v1"`       | 1.40 → 1.38 KiB | 30 of 30 pass                               |
 | @one-ini/wasm 0.2.x       | `"tinyini/one-ini"`      | 36.0 → 1.68 KiB | editorconfig-core-test: 202 of 203, as WASM |
 | @one-ini/wasm 0.1.1–0.1.3 | `"tinyini/one-ini-v0.1"` | 32.3 → 1.68 KiB | editorconfig-core-test: 201 of 203, as WASM |
 
@@ -187,12 +187,12 @@ Each entry as npm ships it in `dist/`, bundled with esbuild, minified ESM, then 
 
 | Entry                  | Minified  | Gzip      |
 | ---------------------- | --------- | --------- |
-| `tinyini`              | 2.49 KiB  | 1.32 KiB  |
-| `tinyini/ini`          | 3.15 KiB  | 1.53 KiB  |
+| `tinyini`              | 2.55 KiB  | 1.37 KiB  |
+| `tinyini/ini`          | 3.17 KiB  | 1.55 KiB  |
 | ini 7.0.0              | 3.46 KiB  | 1.64 KiB  |
-| `tinyini/ini-v2`       | 2.78 KiB  | 1.36 KiB  |
+| `tinyini/ini-v2`       | 2.81 KiB  | 1.38 KiB  |
 | ini 2.0.0              | 2.89 KiB  | 1.40 KiB  |
-| `tinyini/ini-v1`       | 2.75 KiB  | 1.37 KiB  |
+| `tinyini/ini-v1`       | 2.79 KiB  | 1.38 KiB  |
 | ini 1.3.8              | 2.89 KiB  | 1.42 KiB  |
 | `tinyini/one-ini`      | 3.38 KiB  | 1.68 KiB  |
 | @one-ini/wasm 0.2.1    | 91.68 KiB | 36.00 KiB |

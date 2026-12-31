@@ -8,9 +8,9 @@ Each subpath exports the functions of the library it replaces, so switching is a
 
 | Library                   | Change the import to     | Size, gzip      | Its own tests on tinyini                    |
 | ------------------------- | ------------------------ | --------------- | ------------------------------------------- |
-| ini 4.1.3 to 7.0.0        | `"tinyini/ini"`          | 1.64 → 1.53 KiB | 40 of 40 pass                               |
-| ini 2.0.0, 3.x and 4.0.0  | `"tinyini/ini-v2"`       | 1.40 → 1.36 KiB | 60 of 60 pass (2.0.0's and 4.0.0's)         |
-| ini 1.3.8                 | `"tinyini/ini-v1"`       | 1.40 → 1.37 KiB | 30 of 30 pass                               |
+| ini 4.1.3 to 7.0.0        | `"tinyini/ini"`          | 1.64 → 1.55 KiB | 40 of 40 pass                               |
+| ini 2.0.0, 3.x and 4.0.0  | `"tinyini/ini-v2"`       | 1.40 → 1.38 KiB | 60 of 60 pass (2.0.0's and 4.0.0's)         |
+| ini 1.3.8                 | `"tinyini/ini-v1"`       | 1.40 → 1.38 KiB | 30 of 30 pass                               |
 | @one-ini/wasm 0.2.x       | `"tinyini/one-ini"`      | 36.0 → 1.68 KiB | editorconfig-core-test: 202 of 203, as WASM |
 | @one-ini/wasm 0.1.1–0.1.3 | `"tinyini/one-ini-v0.1"` | 32.3 → 1.68 KiB | editorconfig-core-test: 201 of 203, as WASM |
 
