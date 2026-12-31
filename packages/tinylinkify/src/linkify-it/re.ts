@@ -26,43 +26,34 @@ let punctuation: string | undefined;
 /**
  * `\p{P}` as uc.micro writes it: a class of BMP code units, then each high
  * surrogate with a class of the low ones after it. Unicode has punctuation in
- * planes 0 and 1 only, so the scan stops at U+1FFFF.
+ * planes 0 and 1 only, so the scan stops at U+1FFFF. It goes by the 1,024 code
+ * points one high surrogate has, in order, so each run of matches is a range.
  */
 function P(): string {
   if (punctuation) return punctuation;
-  let all = "";
-  for (let i = 0; i < 0x20000; i += 4096)
-    // SAFETY: `apply` takes any array-like, and a typed array of code points is one.
-    all += String.fromCodePoint.apply(
-      null,
-      new Uint32Array(4096).map((_, c) => i + c) as unknown as number[],
-    );
   let out = "[";
-  let high = 0;
-  let from = -1;
-  let to = -2;
-  const flush = () => {
-    if (from >= 0) out += unit(from) + (to > from + 1 ? "-" : "") + (to > from ? unit(to) : "");
-    from = -1;
-  };
-  for (const [char] of all.matchAll(/\p{P}/gu)) {
-    const lead = char[1] ? char.charCodeAt(0) : 0;
-    const code = char.charCodeAt(char.length - 1);
-    if (lead !== high) {
-      flush();
-      out += `]|${unit((high = lead))}[`;
-    }
-    if (code !== to + 1) flush();
-    if (from < 0) from = code;
-    to = code;
+  for (let i = 0; i < 0x20000; i += 1024) {
+    const low = i > 0xffff ? 1 : 0;
+    // SAFETY: `apply` takes any array-like, and a typed array of code points is one.
+    const block = String.fromCodePoint.apply(
+      null,
+      new Uint32Array(1024).map((_, c) => i + c) as unknown as number[],
+    );
+    const ranges = block
+      .match(/\p{P}+/gu)
+      ?.map(
+        (run) =>
+          unit(run.charCodeAt(low)) +
+          (run[low + 1] ? `-${unit(run.charCodeAt(run.length - 1))}` : ""),
+      )
+      .join("");
+    if (ranges) out += (low ? `]|${unit(0xd7c0 + (i >> 10))}[` : "") + ranges;
   }
-  flush();
   return (punctuation = `${out}]`);
 }
 
 export default function reFactory(opts: any): Record<string, any> {
   const re: Record<string, any> = {};
-  opts = opts || {};
 
   re.src_Any = ANY;
   re.src_Cc = CC;
