@@ -106,6 +106,11 @@ describe("jju", () => {
       "{1: 'a', '01': 'b', 0x2: 'c'}",
       { 1: "a", "01": "d", 2: "e" },
     ],
+    [
+      "keys to delete from the start of nested objects",
+      "{\n  // a\n  a: 1,\n  // b\n  b: {/* x */ x: 1, /* y */ y: 2, z: 3},\n  /* c */ c: 3,\n  d: 4\n}",
+      { b: { z: 3 }, d: 4, e: 5 },
+    ],
     ["reserved keys", "{toString: 1, a: {__proto__: 2, b: 3}}", { toString: 4, a: { b: 5, c: 6 } }],
   ])("updates %s to the text jju does", (_, text, value) => {
     const update = (api: typeof ours) => {
@@ -175,6 +180,14 @@ describe("jju", () => {
           },
         ] as const,
     ),
+    [
+      "deleting every key",
+      500,
+      (n: number) => {
+        const text = `{\n${Array.from({ length: n }, (_, i) => `  // note\n  "k${i}": 1,\n`).join("")}}`;
+        return () => ours.update(text, { a: 1 });
+      },
+    ],
     [
       "editing siblings after a nested numeric key collision",
       500,
