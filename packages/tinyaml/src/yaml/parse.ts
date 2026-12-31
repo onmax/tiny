@@ -291,8 +291,9 @@ function aliasCounter(
     (from) => {
       while (read.length > done && read.at(-1)![1] > from) read.pop();
       if (open) {
-        open.aliases = open.aliases.filter((r) => r[1] <= from);
-        open.kids = open.kids.filter((a) => a.at <= from);
+        const { aliases, kids } = open;
+        while (aliases.length && aliases.at(-1)![1] > from) aliases.pop();
+        while (kids.length && kids.at(-1)!.at > from) kids.pop();
       }
     },
   ];
@@ -724,7 +725,7 @@ function engine(options: ParseOptions, version: unknown, raw: ParseOptions): Eng
       const { buffer, position } = mark;
       const version = code === E.YAML_UNSUPPORTED;
       const start = buffer.lastIndexOf("\n", position - 2) + 1;
-      const end = start + /^[^\n]*?(?=[ \t]*(?:[ \t]#|\n))/.exec(buffer.slice(start))![0].length;
+      const end = start + buffer.slice(start).search(/(?<![ \t])[ \t]*(?:[ \t]#|\n)/);
       const message = version
         ? `Unsupported YAML version ${buffer.slice(start + 5, end).trim()}`
         : `Unknown directive %${reason}`;
@@ -821,7 +822,9 @@ export function parse(src: string, reviver?: Reviver | ParseOptions, options?: P
         if (opened > 1 && !LONE.test(src)) {
           if (
             !second.directives &&
-            /^(?:---)?(?:\s|[!&]\S*|#.*)*[\]}]/.test(second.buffer.slice(second.position))
+            /(?:---)?(?:(?:[!&][^\s#]*)?(?:\s|#.*$))*(?:[!&][^\s#]*)?(?:#.*)?[\]}]/my.test(
+              second.buffer.slice(second.position),
+            )
           )
             warnings.length = kept;
           else throw multiple();

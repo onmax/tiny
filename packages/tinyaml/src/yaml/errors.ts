@@ -87,7 +87,7 @@ export function prettify(
         lineStart,
         src
           .substring(lineStart, src.indexOf("\n", lineStart) + 1 || undefined)
-          .replace(/[\n\r]+$/, ""),
+          .replace(/(?<![\n\r])[\n\r]+$/, ""),
       ]),
     );
   let text = excerpt[1];

@@ -1093,6 +1093,28 @@ describe("parse", () => {
       ]);
     });
 
+    it("points warnings at tags in and around each other as yaml does", () => {
+      const seen = warnings();
+      for (const input of [
+        "- !a [b, !c d, !e {f: !g h}]\n- !i [!j k]\n",
+        "- !a [b,\r\n !c d,\r\n !e {f: !g h}]\r\n- !i [\r\n  !j k]\r\n",
+        "\uFEFF!a [b,\r\n !c d]\r\n",
+        "%FOO a  b \t # c\n%BAR\t \n---\n!a [!b c]",
+      ]) {
+        const told = (parse: Parse) => {
+          const from = seen().length;
+          parse(input, {});
+          return (seen().slice(from) as YAMLWarning[]).map(({ message, code, pos, linePos }) => ({
+            message,
+            code,
+            pos,
+            linePos,
+          }));
+        };
+        expect(told(parse), input).toEqual(told(yaml.parse));
+      }
+    });
+
     it("merges in a !!pairs item as in a mapping", () => {
       const merge = { merge: true };
       agree([

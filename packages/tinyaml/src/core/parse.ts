@@ -360,13 +360,16 @@ export function original(
   let i = 0;
   // How many characters of `input` the copy dropped before `i`.
   let dropped = 0;
-  if (
-    (repeats || yaml) &&
-    mapped?.[0] === input &&
-    mapped[1] === buffer &&
-    mapped[2] - mapped[3] <= position
-  )
+  if ((repeats || yaml) && mapped?.[0] === input && mapped[1] === buffer) {
     [, , i, dropped] = mapped;
+    // A tag's warning points before those in its collection. A byte order
+    // mark on the way back starts it over, as it may be in the copy too.
+    if (i - dropped > position) {
+      while (i && i - dropped >= position && input[i - 1] !== "\uFEFF")
+        if (input[--i] === "\r" && input[i + 1] === "\n") dropped--;
+      if (i - dropped >= position) i = dropped = 0;
+    }
+  }
   // Whether the copy dropped the byte order mark at `i`: the first one, or
   // one the copy doesn't have there. A position points past those it's at.
   const bom = (i: number) => input[i] === "\uFEFF" && (!i || buffer[i - dropped] !== "\uFEFF");

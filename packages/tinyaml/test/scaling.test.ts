@@ -85,6 +85,41 @@ const SHAPES: [string, (n: number) => string, (string[] | Record<string, Read>)?
         yaml.parse(text, { logLevel: "silent", prettyErrors: false }),
     },
   ],
+  [
+    "unknown tags in an unknown tag's collection, as in CloudFormation",
+    (n) => `- !If [c, !Ref X]\r\n`.repeat(n),
+    ["tinyaml/yaml"],
+    4_000,
+  ],
+  // yaml looks for a `]` past the tags and comments that start it.
+  [
+    "a second document of tags",
+    (n) => `a\n---\n${"!".repeat(n)}`,
+    { "tinyaml/yaml": (text) => yaml.parse(text, { logLevel: "error" }) },
+  ],
+  [
+    "spaces inside an unknown directive",
+    (n) => `%FOO a${" ".repeat(n)}b\n---\na\n`,
+    ["tinyaml/yaml"],
+    2_000,
+  ],
+  [
+    "carriage returns inside a line with an error",
+    (n) => `a: "x${"\r".repeat(n)}y" z`,
+    ["tinyaml/yaml"],
+    2_000,
+  ],
+  [
+    "aliases and collections a tag discards in an anchored list",
+    (n) => `&l\n- &a 1\n${"- *a\n- !x [1]\n".repeat(n)}`,
+    {
+      "tinyaml/yaml": (text) =>
+        yaml.parse(text, {
+          maxAliasCount: 1e9,
+          customTags: [{ tag: "!x", collection: "seq", resolve: () => 1 }],
+        }),
+    },
+  ],
   ["values others read otherwise, on one line", (n) => `[${"yes, ".repeat(n)}]`, { linter: lint }],
   [
     "repeated keys where they may repeat",
