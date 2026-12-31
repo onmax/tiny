@@ -126,7 +126,8 @@ interface Builder {
   /** Each object written so far, unless repeated ones aren't aliased. */
   sources: Map<object, Node> | undefined;
   aliases: number;
-  inKey?: boolean;
+  /** In a key, takes the length of each collection key copied into it. */
+  copied?: (length: number) => void;
 }
 
 function createNode(value: any, b: Builder): Node {
@@ -167,16 +168,16 @@ function createNode(value: any, b: Builder): Node {
       node.map = [];
       // The JS object may have collapsed a collection key and a scalar
       // with the same spelling. Keep both pairs in their original order.
-      const pairs = b.inKey && written.get(value);
+      const pairs = b.copied && written.get(value);
       if (pairs && pairs.some(([k]) => k === Object(k))) {
-        for (const [k, item, name] of pairs)
+        for (const [k, item, name] of pairs) {
+          const text = k === Object(k) && !(k instanceof Date || k instanceof Uint8Array);
+          if (text) b.copied!(name.length);
           node.map.push({
-            key:
-              k === Object(k) && !(k instanceof Date || k instanceof Uint8Array)
-                ? new Node({ text: name })
-                : createNode(name, b),
+            key: text ? new Node({ text: name }) : createNode(name, b),
             value: createNode(item, b),
           });
+        }
         return node;
       }
       for (const key of value instanceof Map ? value.keys() : Object.keys(value)) {
@@ -677,11 +678,12 @@ function consumeMoreIndentedLines(text: string, i: number, indent: number): numb
 /**
  * A collection key as yaml writes it into a JS object: in flow style. A nested
  * collection key keeps its formatting, as
- * quoting it again at each level would double its escapes.
+ * quoting it again at each level would double its escapes. `copied` takes the
+ * length of each one before it's copied in.
  */
-export function stringifyKey(key: unknown): string {
+export function stringifyKey(key: unknown, copied: (length: number) => void): string {
   if (key instanceof Date || key instanceof Uint8Array) return String(key);
-  const node = createNode(key, { ...builder({}, []), inKey: true });
+  const node = createNode(key, { ...builder({}, []), copied });
   const ctx = context({}, schemas.core!);
   ctx.inFlow = true;
   return isCollection(node) ? collection(node, ctx) : write(node, ctx);

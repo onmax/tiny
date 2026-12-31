@@ -524,6 +524,14 @@ function engine(options: ParseOptions, version: unknown, raw: ParseOptions): Eng
   // With a uniqueKeys function, every key in a mapping so far.
   const unique = options.uniqueKeys;
   const earlier = new WeakMap<object, { value: unknown }[]>();
+  // Each collection key holds the text of those inside it, so n levels of
+  // them take n ** 3 characters: 3 KB of `? ` took over 4 GB. yaml has no
+  // limit. This one allows 200 to 300 levels, or 64 MB of text.
+  let copies = 0;
+  const copied = (length: number) => {
+    if ((copies += length) > 2 ** 26)
+      throw new RangeError("Excessive key nesting indicates a resource exhaustion attack");
+  };
   excess = check;
   anchored = uses;
   later = [];
@@ -708,7 +716,7 @@ function engine(options: ParseOptions, version: unknown, raw: ParseOptions): Eng
       }
       // Writing it out expands its aliases.
       counted();
-      const text = stringifyKey(key);
+      const text = stringifyKey(key, copied);
       if (!keyWarned) {
         let json = JSON.stringify(text);
         if (json.length > 40) json = `${json.slice(0, 36)}..."`;
@@ -829,7 +837,8 @@ export function parse(src: string, reviver?: Reviver | ParseOptions, options?: P
             warnings.length = kept;
           else throw multiple();
         }
-        // Nesting deep enough to overflow the stack.
+        // Nesting deep enough to overflow the stack, or keys in keys deep
+        // enough to fill the heap.
         if (error instanceof RangeError) throw report(false, "RESOURCE_EXHAUSTION", error.message);
         throw error;
       }
